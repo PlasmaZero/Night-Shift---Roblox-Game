@@ -1,0 +1,30 @@
+{
+  "name": "night-shift",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Remotes": {
+        "$className": "Folder",
+        "TaskUpdate": { "$className": "RemoteEvent" },
+        "Jumpscare": { "$className": "RemoteEvent" },
+        "NightChanged": { "$className": "RemoteEvent" },
+        "FlashlightToggle": { "$className": "RemoteEvent" }
+      },
+      "Assets": {
+        "$className": "Folder"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$path": "src/ServerScriptService"
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$path": "src/StarterPlayerScripts"
+      }
+    }
+  }
+}
