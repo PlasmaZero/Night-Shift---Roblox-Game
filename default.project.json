@@ -9,10 +9,17 @@
         "TaskUpdate": { "$className": "RemoteEvent" },
         "Jumpscare": { "$className": "RemoteEvent" },
         "NightChanged": { "$className": "RemoteEvent" },
-        "FlashlightToggle": { "$className": "RemoteEvent" }
+        "FlashlightToggle": { "$className": "RemoteEvent" },
+        "SprintRequest": { "$className": "RemoteEvent" }
       },
       "Assets": {
         "$className": "Folder"
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "Technology": "Future"
       }
     },
     "ServerScriptService": {
@@ -21,6 +28,11 @@
     },
     "StarterPlayer": {
       "$className": "StarterPlayer",
+      "$properties": {
+        "CameraMode": "LockFirstPerson",
+        "EnableMouseLockOption": false,
+        "CharacterWalkSpeed": 16
+      },
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
         "$path": "src/StarterPlayerScripts"
