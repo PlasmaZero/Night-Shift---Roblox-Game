@@ -1,39 +1,100 @@
 --[[
 	HidingSpot (Script -> ServerScriptService)
-	Any part tagged "HidingSpot" becomes an enter/exit locker.
-	Hidden players get a "Hidden" attribute on their character,
-	which the EntityAI targeting check respects.
+	Any part tagged "HidingSpot" becomes an enter/exit locker. MapBuilder tags
+	the invisible interior volume of each hollow locker it builds, so hiding
+	players stand inside the shell and can watch through the vent slit in
+	first person.
+
+	Hidden players get a "Hidden" attribute on their character:
+	  - EntityAI stops targeting them
+	  - SprintService blocks sprinting (and stamina regens meanwhile)
+
+	Anti-cheese: you can't dive into a locker while the entity is right on top
+	of you — it already saw you.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+
+local ENTITY_TOO_CLOSE = 9 -- studs; can't start hiding with it this near
+
+local function entityDistanceTo(position)
+	local entity = workspace:FindFirstChild("Entity")
+	local root = entity and entity:FindFirstChild("HumanoidRootPart")
+	if root then
+		return (root.Position - position).Magnitude
+	end
+	return math.huge
+end
 
 local function setupLocker(part)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "Hide"
 	prompt.ObjectText = "Locker"
 	prompt.HoldDuration = 0.5
+	prompt.RequiresLineOfSight = false -- the locker shell would block it
+	prompt.MaxActivationDistance = 7
 	prompt.Parent = part
 
-	local occupant = nil
+	local occupant = nil -- Player currently inside
+	local occupantConns = {}
+
+	local function release(exitThroughDoor)
+		local player = occupant
+		occupant = nil
+		for _, conn in occupantConns do
+			conn:Disconnect()
+		end
+		table.clear(occupantConns)
+		prompt.ActionText = "Hide"
+
+		local char = player and player.Character
+		if char then
+			char:SetAttribute("Hidden", false)
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				hrp.Anchored = false
+				if exitThroughDoor then
+					hrp.CFrame = part.CFrame + part.CFrame.LookVector * 4
+				end
+			end
+		end
+	end
 
 	prompt.Triggered:Connect(function(player)
 		local char = player.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if not hrp then return end
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if not hrp or not humanoid or humanoid.Health <= 0 then
+			return
+		end
 
 		if occupant == nil then
+			if entityDistanceTo(part.Position) < ENTITY_TOO_CLOSE then
+				return -- it's right there — no free escapes
+			end
 			occupant = player
 			char:SetAttribute("Hidden", true)
-			char:SetAttribute("PreHidePos", hrp.Position)
-			hrp.CFrame = part.CFrame -- teleport inside
+			hrp.CFrame = part.CFrame -- inside the shell, facing the vent slit
 			hrp.Anchored = true
 			prompt.ActionText = "Exit"
+
+			-- never leave a locker latched to a dead/gone occupant
+			table.insert(occupantConns, humanoid.Died:Connect(function()
+				release(false)
+			end))
+			table.insert(occupantConns, char.AncestryChanged:Connect(function(_, parent)
+				if parent == nil then
+					release(false)
+				end
+			end))
+			table.insert(occupantConns, Players.PlayerRemoving:Connect(function(leaving)
+				if leaving == occupant then
+					release(false)
+				end
+			end))
 		elseif occupant == player then
-			occupant = nil
-			char:SetAttribute("Hidden", false)
-			hrp.Anchored = false
-			hrp.CFrame = part.CFrame + part.CFrame.LookVector * 4
-			prompt.ActionText = "Hide"
+			release(true)
 		end
 	end)
 end
