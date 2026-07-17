@@ -83,7 +83,7 @@ local function setupStation(part)
 	stations[part] = entry
 	setStationState(part, entry, "idle")
 
-	prompt.Triggered:Connect(function()
+	prompt.Triggered:Connect(function(byPlayer)
 		if not entry.active then
 			return
 		end
@@ -91,6 +91,9 @@ local function setupStation(part)
 		ding:Play()
 		if _G.TaskCompleted then
 			_G.TaskCompleted()
+		end
+		if _G.StatsTaskDone then
+			_G.StatsTaskDone(byPlayer) -- lifetime task counter (StatsService)
 		end
 		if _G.EntityNoise then
 			_G.EntityNoise(part.Position) -- the machinery makes noise; it heard that

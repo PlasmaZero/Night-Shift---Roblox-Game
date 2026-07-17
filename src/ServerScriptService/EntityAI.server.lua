@@ -89,7 +89,8 @@ end
 
 local function nearestTarget()
 	local state = gameState()
-	local best, bestDist = nil, BASE_DETECTION + DETECTION_PER_NIGHT * (state.Night or 1)
+	-- night scaling caps at 5 so OVERTIME (night 6+) keeps night-5 senses
+	local best, bestDist = nil, BASE_DETECTION + DETECTION_PER_NIGHT * math.min(state.Night or 1, 5)
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")

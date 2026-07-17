@@ -12,7 +12,8 @@ A Roblox survival horror game: complete janitor tasks during 5 escalating nights
 4. Finish every task → **the power dies** → sprint back to the exit elevator in emergency-red darkness (ESCAPE)
 5. Each night: more tasks, a faster entity, more blackouts
 6. Death → jumpscare → respawn (if everyone is down at once, the night restarts)
-7. Beat Night 5 → survive screen → the shift loops
+7. Beat Night 5 → survive screen → **the doors don't open: OVERTIME** — endless nights 6, 7, 8... until the facility claims everyone, then a new shift starts
+8. Your best night, escapes, and tasks persist between sessions (leaderstats + the **LONGEST SHIFTS** board in the lobby)
 
 ## Controls
 
@@ -51,6 +52,8 @@ src/
     HidingSpot.server.lua                 Enter/exit lockers (tag: HidingSpot)
     NightEvents.server.lua                Random blackouts + the escape-phase power cut
     LightFlicker.server.lua               Flickering lights (tag: FlickerLight)
+    StatsService.server.lua               Persistent stats (Best Night/Escapes/Tasks) + lobby leaderboard
+    Monetization.server.lua               Revive pass, 2x battery pass, Skip Night product (ids off by default)
   StarterPlayerScripts/
     Sprint.client.lua                     Shift/mobile sprint intent
     Flashlight.client.lua                 First-person beam with sway + battery
@@ -84,3 +87,21 @@ src/
 ## Editing the map
 
 Everything is data-driven at the top sections of `MapBuilder.server.lua`: `ROOMS`, `wall(...)` calls, `STATIONS` (task name/position/hold time), `LOCKERS`, `WAYPOINTS`, `EMERGENCY_LIGHTS`, and the props section. Move an entry, press Play, and the facility rebuilds. The full floor plan and placement legend are in **[docs/BuildGuide.md](docs/BuildGuide.md)**.
+
+## Overtime, stats & the leaderboard
+
+Beating Night 5 doesn't end the game anymore — after the survive screen the shift rolls into **OVERTIME**: endless nights numbered 6+ at night-5 difficulty (speed, senses, and blackouts are capped there). One wipe in Overtime ends the run and starts a fresh shift at night 1 — so "Best Night 9" on the leaderboard means someone survived four extra nights they didn't have to.
+
+`StatsService.server.lua` keeps **Best Night / Escapes / Tasks** in leaderstats, persists them with DataStores, and mounts the **LONGEST SHIFTS** top-10 board on the lobby wall (Overtime runs show in red). To see persistence while testing in Studio: Game Settings → Security → **Enable Studio Access to API Services**. Without it the game plays normally; stats just reset per session.
+
+## Turning on monetization
+
+The three products from the BuildGuide launch plan are wired in `Monetization.server.lua` and **fully disabled by default** (every id is 0):
+
+| Product | Type | What it does |
+|---|---|---|
+| Revive pass | Game Pass | One revive per night, where you died, after the jumpscare |
+| 2x Battery pass | Game Pass | Halves flashlight drain (`BatteryX2` attribute) |
+| Skip Night | Developer Product | Instantly completes the task phase — you still run the escape |
+
+Create them on your game's Creator Hub page, paste the three ids at the top of the script, done. The revive and battery passes work with no extra UI; prompt Skip Night from your own shop button via `MarketplaceService:PromptProductPurchase`.

@@ -7,10 +7,15 @@
 	  ESCAPE - all tasks done; power dies, elevator light turns green,
 	           get back to the elevator to end the night
 	  FAILED - everyone died at once; the same night restarts
-	  WON    - survived all 5 nights; loops back to night 1 after the credits
+	           (in OVERTIME the run is over instead — back to night 1)
+	  WON    - survived all 5 nights; after the credits the shift does NOT
+	           end: OVERTIME begins — endless nights 6, 7, 8... that only
+	           stop when the facility finally claims everyone
 
 	Broadcasts state via ReplicatedStorage/Remotes/NightChanged:
 	  FireAllClients(night, tasksRemaining, phase)
+	and mirrors Night/Phase as workspace attributes so loosely-coupled
+	scripts (Monetization, future systems) can react without a remote.
 
 	Also enforces first-person for every player (backs up the StarterPlayer
 	setting for manually-assembled places).
@@ -20,6 +25,11 @@
 	  workspace/Facility            - for the ElevatorLight (MapBuilder)
 	  _G.ActivateStations(count)    - TaskStation.server.lua
 	  _G.EntityReset()              - EntityAI.server.lua
+	  _G.StatsNightSurvived(n, plrs)- StatsService.server.lua (optional)
+
+	Exposes:
+	  _G.SkipNight() - completes the current task phase instantly
+	                   (Monetization's Skip Night developer product)
 ]]
 
 local Players = game:GetService("Players")
@@ -32,7 +42,7 @@ local WIN_RESTART_SECONDS = 15
 
 local GameState = {
 	Night = 1,
-	MaxNights = 5,
+	MaxNights = 5, -- the "shift"; nights beyond this are OVERTIME (endless)
 	TasksRemaining = 0,
 	Phase = "PREP",
 	Active = false, -- true during TASKS/ESCAPE (used by EntityAI/NightEvents)
@@ -42,6 +52,8 @@ _G.GameState = GameState -- simple shared state, starter-kit style
 local transitioning = false
 
 local function broadcast()
+	workspace:SetAttribute("Night", GameState.Night)
+	workspace:SetAttribute("Phase", GameState.Phase)
 	NightChanged:FireAllClients(GameState.Night, GameState.TasksRemaining, GameState.Phase)
 end
 
@@ -110,6 +122,18 @@ function _G.TaskCompleted()
 	end
 end
 
+-- Skip Night developer product (Monetization.server.lua). Completes the task
+-- phase outright — the buyer still has to survive the escape run.
+function _G.SkipNight()
+	if transitioning or GameState.Phase ~= "TASKS" then
+		return false
+	end
+	GameState.TasksRemaining = 0
+	setPhase("ESCAPE")
+	setElevatorLight(true)
+	return true
+end
+
 -- night ends when a living player reaches the elevator during ESCAPE
 local function onExitTouched(hit)
 	if transitioning or GameState.Phase ~= "ESCAPE" then
@@ -122,12 +146,25 @@ local function onExitTouched(hit)
 		return
 	end
 
-	if GameState.Night >= GameState.MaxNights then
+	-- everyone still standing gets credit for the night (StatsService)
+	if _G.StatsNightSurvived then
+		local survivors = {}
+		for _, p in Players:GetPlayers() do
+			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				table.insert(survivors, p)
+			end
+		end
+		_G.StatsNightSurvived(GameState.Night, survivors)
+	end
+
+	if GameState.Night == GameState.MaxNights then
+		-- shift complete — but the doors don't open. OVERTIME begins.
 		transitioning = true
 		setPhase("WON")
-		print("[GameManager] GAME WON")
+		print("[GameManager] SHIFT SURVIVED — entering OVERTIME")
 		task.wait(WIN_RESTART_SECONDS)
-		startNight(1)
+		startNight(GameState.Night + 1)
 	else
 		startNight(GameState.Night + 1)
 	end
@@ -142,7 +179,8 @@ task.spawn(function()
 	end
 end)
 
--- if every player is dead at the same time, the night restarts
+-- if every player is dead at the same time: nights 1-5 restart, but an
+-- OVERTIME wipe ends the whole run — the shift starts over at night 1
 local function checkAllDead()
 	if transitioning or not GameState.Active then
 		return
@@ -159,7 +197,12 @@ local function checkAllDead()
 		_G.EntityReset()
 	end
 	task.wait(FAIL_RESTART_SECONDS)
-	startNight(GameState.Night)
+	if GameState.Night > GameState.MaxNights then
+		print(("[GameManager] OVERTIME run ended on night %d"):format(GameState.Night))
+		startNight(1)
+	else
+		startNight(GameState.Night)
+	end
 end
 
 local function watchPlayer(player)

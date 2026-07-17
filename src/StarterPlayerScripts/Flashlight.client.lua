@@ -22,7 +22,7 @@ local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 
 local MAX_BATTERY = 100
-local DRAIN_PER_SEC = 4 -- ~25s of continuous light
+local DRAIN_PER_SEC = 4 -- ~25s of continuous light (halved by the 2x battery pass)
 local RECHARGE_PER_SEC = 6
 local LOW_BATTERY = 22 -- flicker threshold
 local MIN_TO_TURN_ON = 6
@@ -92,7 +92,9 @@ RunService.RenderStepped:Connect(function(dt)
 	lightPart.CFrame = lightPart.CFrame:Lerp(target, alpha)
 
 	if on then
-		battery = math.max(0, battery - DRAIN_PER_SEC * dt)
+		-- BatteryX2 is set by Monetization.server.lua for 2x-battery pass owners
+		local drain = player:GetAttribute("BatteryX2") and DRAIN_PER_SEC / 2 or DRAIN_PER_SEC
+		battery = math.max(0, battery - drain * dt)
 		if battery <= 0 then
 			setOn(false)
 		end

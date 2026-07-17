@@ -12,9 +12,9 @@ A survival horror game where you complete janitor tasks during 5 escalating nigh
 4. Complete all tasks → **the power dies facility-wide** → make it back to the exit elevator under red emergency light (**ESCAPE**; the entity gets +1 speed)
 5. Each night: more tasks, faster entity, more random blackouts
 6. Death → jumpscare → respawn after 8s; if **everyone** is dead at once the night restarts (**FAILED**)
-7. Beat Night 5 → win screen (**WON**) → loops back to night 1
+7. Beat Night 5 → win screen (**WON**) → **OVERTIME**: endless nights 6, 7, 8... at capped night-5 difficulty. An Overtime wipe ends the run (best night recorded) and a new shift starts at night 1.
 
-Target session: 15–25 min full run. Rounds are individually short so death doesn't feel brutal.
+Target session: 15–25 min full run. Rounds are individually short so death doesn't feel brutal — and Overtime gives the leaderboard chasers a reason to stay past the win.
 
 ## 2. Why This Design Works on Roblox
 
@@ -105,6 +105,8 @@ Atmosphere (all set up by the project file + MapBuilder): `Lighting.Technology =
 | Hiding lockers | HidingSpot.server.lua | ServerScriptService |
 | Blackouts + escape power cut | NightEvents.server.lua | ServerScriptService |
 | Flickering lights | LightFlicker.server.lua | ServerScriptService |
+| Persistent stats + lobby leaderboard | StatsService.server.lua | ServerScriptService |
+| Game passes + Skip Night product | Monetization.server.lua | ServerScriptService |
 | Sprint input | Sprint.client.lua | StarterPlayerScripts |
 | Flashlight beam + battery | Flashlight.client.lua | StarterPlayerScripts |
 | HUD (banner/stamina/battery/screens) | HUD.client.lua | StarterPlayerScripts |
@@ -124,7 +126,7 @@ States: **Patrol → Investigate → Hunt → Frozen → Attack**
 
 - **Patrol:** walks the ordered waypoint loop through every room
 - **Investigate:** `_G.EntityNoise(pos)` lures it — task completions call this, so finishing a task means *it is coming to that room*. Move or hide.
-- **Detection:** nearest un-hidden living player within `40 + night*10` studs → Hunt
+- **Detection:** nearest un-hidden living player within `40 + night*10` studs → Hunt (night capped at 5 here, so Overtime keeps night-5 senses)
 - **Frozen:** checked server-side at 10Hz from every living player's head direction + raycast line of sight (exploit-proof, no client trust). Seen = WalkSpeed 0, instantly.
 - **Hunt:** pathfinds in short bursts (re-pathing constantly) so it tracks moving players
 - **Attack:** within 4.5 studs → jumpscare → kill → it relocates to the waypoint farthest from the survivors instead of camping the corpse
@@ -141,14 +143,17 @@ States: **Patrol → Investigate → Hunt → Frozen → Attack**
 
 The entity **always** catches walkers and **never** outruns a sprinter — stamina is the resource that decides who wins. Sprint: 100 stamina, drains 20/s (~5s burst), regens 14/s after a 1.2s delay; hitting 0 = winded until 25. The server owns WalkSpeed and stamina (`SprintService`), so speed exploits don't work through this path.
 
-## 7. Monetization Plan
+## 7. Monetization (scaffolding is IN — paste ids to enable)
 
-- **Revive pass** (Game Pass, ~99 R$): one free revive per night
-- **Flashlight skins / trails** (cosmetic passes, 50–200 R$)
-- **Skip Night** (Developer Product, ~75 R$, consumable)
-- **2x Battery pass**
-- **Endless Mode leaderboard** drives retention; sell cosmetic ranks
-- Never sell "monster can't kill you" — kills the game's soul and reviews.
+`Monetization.server.lua` ships with all three launch products wired and disabled (ids = 0). Create each on Creator Hub, paste its id at the top of the script:
+
+- **Revive pass** (Game Pass, ~99 R$): one free revive per night — the owner gets back up where they died, a beat after the jumpscare. `REVIVE_PASS_ID`
+- **2x Battery pass** (Game Pass, ~149 R$): halves flashlight drain via the `BatteryX2` player attribute. `BATTERY_PASS_ID`
+- **Skip Night** (Developer Product, ~75 R$, consumable): calls `_G.SkipNight()` — completes the task phase, the escape run still has to be survived. Prompt it from your shop UI with `MarketplaceService:PromptProductPurchase`. `SKIP_NIGHT_PRODUCT_ID`
+
+Still on the roadmap: flashlight skins/trails (cosmetic passes, 50–200 R$) and cosmetic ranks for the Overtime leaderboard crowd — the **LONGEST SHIFTS** board (StatsService) is the retention hook they hang off.
+
+Never sell "monster can't kill you" — kills the game's soul and reviews.
 
 ## 8. Launch & Growth
 
@@ -161,7 +166,7 @@ The entity **always** catches walkers and **never** outruns a sprinter — stami
 
 ## 9. Build Order (realistic solo timeline)
 
-- **Done in this kit:** graybox map + lighting/atmosphere, entity AI + freeze mechanic, sprint/stamina, flashlight, tasks, lockers, round loop, nights 1–5 scaling, blackouts, jumpscare, HUD
+- **Done in this kit:** graybox map + lighting/atmosphere, entity AI + freeze mechanic, sprint/stamina, flashlight, tasks, lockers, round loop, nights 1–5 scaling, blackouts, jumpscare, HUD, Overtime endless mode, persistent stats + lobby leaderboard, monetization scaffolding (revive / 2x battery / skip night)
 - **Week 1:** playtest + tune (entity speeds, stamina, task counts — all constants at the top of each script)
 - **Week 2:** replace placeholder audio slots with owned assets; upgrade the entity model + add animations
 - **Week 3:** polish rooms with real meshes/decals, add more STATIONS/LOCKERS entries
