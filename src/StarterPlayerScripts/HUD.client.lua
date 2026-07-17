@@ -139,7 +139,7 @@ mk("TextLabel", {
 	Font = Enum.Font.Gotham,
 	TextScaled = true,
 	TextColor3 = Color3.fromRGB(200, 200, 205),
-	Text = "The shift is over. A new one starts soon...",
+	Text = "The shift is over... but the doors won't open. OVERTIME begins.",
 	ZIndex = 51,
 }, winOverlay)
 
@@ -153,7 +153,7 @@ local hint = mk("TextLabel", {
 	TextScaled = true,
 	TextColor3 = Color3.fromRGB(170, 170, 175),
 	TextStrokeTransparency = 0.6,
-	Text = "SHIFT — sprint      F — flashlight      E (hold) — tasks & lockers",
+	Text = "SHIFT — sprint      F — flashlight      E (hold) — terminals & pods",
 }, gui)
 task.delay(14, function()
 	for i = 1, 20 do
@@ -168,22 +168,30 @@ end)
 
 NightChanged.OnClientEvent:Connect(function(night, tasksLeft, phase)
 	winOverlay.Visible = phase == "WON"
+	local overtime = night > 5 -- endless nights after the shift is "won"
+	local nightLabel = overtime and ("OVERTIME — NIGHT %d"):format(night) or ("NIGHT %d"):format(night)
 	if phase == "PREP" then
 		banner.TextColor3 = COLOR_RED
-		banner.Text = ("NIGHT %d"):format(night)
-		objective.Text = "The shift starts soon. Learn the rooms."
+		banner.Text = nightLabel
+		objective.Text = overtime and "The doors never opened. It knows you stayed."
+			or "The shift starts soon. Learn the rooms."
 	elseif phase == "TASKS" then
 		banner.TextColor3 = COLOR_RED
-		banner.Text = ("NIGHT %d  —  TASKS LEFT: %d"):format(night, tasksLeft)
-		objective.Text = "Hold E at the glowing red stations. Looking at it freezes it."
+		banner.Text = ("%s  —  TASKS LEFT: %d"):format(nightLabel, tasksLeft)
+		objective.Text = "Hold E at the red terminals. Looking at the SENTINEL freezes it."
 	elseif phase == "ESCAPE" then
 		banner.TextColor3 = COLOR_GREEN
 		banner.Text = "GET TO THE ELEVATOR"
 		objective.Text = "The power is dead. It knows. Run."
 	elseif phase == "FAILED" then
 		banner.TextColor3 = COLOR_RED
-		banner.Text = "THE NIGHT CLAIMED EVERYONE"
-		objective.Text = ("Night %d restarts..."):format(night)
+		if overtime then
+			banner.Text = "THE SHIFT IS FINALLY OVER"
+			objective.Text = ("You lasted until night %d. A new shift begins..."):format(night)
+		else
+			banner.Text = "THE NIGHT CLAIMED EVERYONE"
+			objective.Text = ("Night %d restarts..."):format(night)
+		end
 	elseif phase == "WON" then
 		banner.TextColor3 = COLOR_GREEN
 		banner.Text = "NIGHT SHIFT"

@@ -16,7 +16,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 
-local COLOR_IDLE = Color3.fromRGB(70, 74, 80)
+local COLOR_IDLE = Color3.fromRGB(20, 26, 36) -- unpowered terminal screen
 local COLOR_ACTIVE = Color3.fromRGB(255, 70, 60)
 local COLOR_DONE = Color3.fromRGB(60, 200, 90)
 
@@ -38,13 +38,13 @@ local function setStationState(part, entry, stateName)
 		task.delay(4, function()
 			if not entry.active then
 				entry.light.Enabled = false
-				part.Material = Enum.Material.Metal
+				part.Material = Enum.Material.Glass -- screen powers back down
 			end
 		end)
-	else -- idle
+	else -- idle: a dark, unpowered screen
 		entry.active = false
 		part.Color = COLOR_IDLE
-		part.Material = Enum.Material.Metal
+		part.Material = Enum.Material.Glass
 		entry.light.Enabled = false
 		entry.light.Color = COLOR_ACTIVE
 		entry.prompt.Enabled = false
@@ -83,7 +83,7 @@ local function setupStation(part)
 	stations[part] = entry
 	setStationState(part, entry, "idle")
 
-	prompt.Triggered:Connect(function()
+	prompt.Triggered:Connect(function(byPlayer)
 		if not entry.active then
 			return
 		end
@@ -91,6 +91,9 @@ local function setupStation(part)
 		ding:Play()
 		if _G.TaskCompleted then
 			_G.TaskCompleted()
+		end
+		if _G.StatsTaskDone then
+			_G.StatsTaskDone(byPlayer) -- lifetime task counter (StatsService)
 		end
 		if _G.EntityNoise then
 			_G.EntityNoise(part.Position) -- the machinery makes noise; it heard that

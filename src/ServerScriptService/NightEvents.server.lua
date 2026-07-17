@@ -60,14 +60,16 @@ task.spawn(function()
 end)
 
 -- random blackouts from night 2 on
+-- (scaling caps at 6, so OVERTIME nights are a touch harsher than night 5
+-- but blackouts never become back-to-back)
 task.spawn(function()
 	while true do
-		local night = gameState().Night or 1
+		local night = math.min(gameState().Night or 1, 6)
 		task.wait(math.random(45, 80) - night * 4)
 		local state = gameState()
 		if state.Active and (state.Night or 1) >= 2 and not escapeBlackout then
 			setBlackout(true)
-			task.wait(5 + (state.Night or 1) * 2)
+			task.wait(5 + math.min(state.Night or 1, 6) * 2)
 			if not escapeBlackout then
 				setBlackout(false)
 			end

@@ -1,7 +1,13 @@
 --[[
 	EntityAI (Script -> ServerScriptService)
-	Freeze-when-observed hunter with pathfinding.
+	Freeze-when-observed hunter with pathfinding — drives the SENTINEL rig.
 	States: Patrol -> Investigate -> Hunt -> Frozen -> Attack.
+
+	The rig broadcasts its state visually: EntityAI recolors the Visor/Core
+	parts and the head glow (and mirrors the state as an attribute on the
+	Entity model for other scripts):
+	  cyan  = patrolling      amber = investigating a noise
+	  red   = HUNTING you     white = frozen (someone is looking at it)
 
 	SPEED TUNING (matches SprintService.server.lua):
 	  Player walk 16, player sprint 24 (+50%).
@@ -51,6 +57,44 @@ local noiseUntil = 0
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
+-- ------------------------- state light broadcast ---------------------------
+-- Recolors the SENTINEL's Visor/Core/head glow so players can read it at a
+-- glance. Also mirrored as the "State" attribute (works with any rig; parts
+-- that don't exist are simply skipped).
+
+local STATE_COLORS = {
+	patrol = Color3.fromRGB(90, 220, 255),
+	investigate = Color3.fromRGB(255, 170, 50),
+	hunt = Color3.fromRGB(255, 40, 30),
+	frozen = Color3.fromRGB(240, 245, 255),
+}
+
+local visor = entity:FindFirstChild("Visor")
+local core = entity:FindFirstChild("Core")
+local head = entity:FindFirstChild("Head")
+local headGlow = head and head:FindFirstChildOfClass("PointLight")
+local currentState = nil
+
+local function setEntityState(name)
+	if currentState == name then
+		return
+	end
+	currentState = name
+	entity:SetAttribute("State", name)
+	local color = STATE_COLORS[name]
+	if color then
+		if visor then
+			visor.Color = color
+		end
+		if core then
+			core.Color = color
+		end
+		if headGlow then
+			headGlow.Color = color
+		end
+	end
+end
+
 local function gameState()
 	return _G.GameState or { Night = 1, Phase = "TASKS" }
 end
@@ -89,7 +133,8 @@ end
 
 local function nearestTarget()
 	local state = gameState()
-	local best, bestDist = nil, BASE_DETECTION + DETECTION_PER_NIGHT * (state.Night or 1)
+	-- night scaling caps at 5 so OVERTIME (night 6+) keeps night-5 senses
+	local best, bestDist = nil, BASE_DETECTION + DETECTION_PER_NIGHT * math.min(state.Night or 1, 5)
 	for _, player in Players:GetPlayers() do
 		local char = player.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -116,6 +161,7 @@ task.spawn(function()
 			humanoid.WalkSpeed = 0
 			if not wasFrozen then
 				humanoid:MoveTo(root.Position) -- cancel momentum the moment it's seen
+				setEntityState("frozen") -- visor snaps white: your look IS holding it
 			end
 		else
 			humanoid.WalkSpeed = currentSpeed()
@@ -258,15 +304,18 @@ task.spawn(function()
 		local target = nearestTarget()
 		if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
 			-- HUNT: chase in short path bursts so it tracks a moving player
+			setEntityState("hunt")
 			moveToward(target.Character.HumanoidRootPart.Position, 3)
 			tryAttack()
 		elseif noisePos and os.clock() < noiseUntil then
-			-- INVESTIGATE: something made noise (a finished task station)
+			-- INVESTIGATE: something made noise (a finished task terminal)
+			setEntityState("investigate")
 			if moveToward(noisePos, 6) and (root.Position - noisePos).Magnitude < 6 then
 				noisePos = nil -- arrived, found nothing
 			end
 		else
 			-- PATROL: walk the waypoint loop
+			setEntityState("patrol")
 			if #waypoints > 0 then
 				patrolIndex = (patrolIndex % #waypoints) + 1
 				moveToward(waypoints[patrolIndex].Position)
