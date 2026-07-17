@@ -46,6 +46,7 @@ local banner = mk("TextLabel", {
 	Text = "NIGHT SHIFT",
 }, gui)
 mk("UICorner", { CornerRadius = UDim.new(0, 6) }, banner)
+mk("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1.6, Transparency = 0.25 }, banner)
 
 local objective = mk("TextLabel", {
 	Size = UDim2.fromScale(0.5, 0.03),
@@ -171,15 +172,15 @@ NightChanged.OnClientEvent:Connect(function(night, tasksLeft, phase)
 	if phase == "PREP" then
 		banner.TextColor3 = COLOR_RED
 		banner.Text = ("NIGHT %d"):format(night)
-		objective.Text = "The shift starts soon. Learn the rooms."
+		objective.Text = "The shift starts soon. Learn the rooms — and find the way out."
 	elseif phase == "TASKS" then
 		banner.TextColor3 = COLOR_RED
 		banner.Text = ("NIGHT %d  —  TASKS LEFT: %d"):format(night, tasksLeft)
 		objective.Text = "Hold E at the glowing red stations. Looking at it freezes it."
 	elseif phase == "ESCAPE" then
 		banner.TextColor3 = COLOR_GREEN
-		banner.Text = "GET TO THE ELEVATOR"
-		objective.Text = "The power is dead. It knows. Run."
+		banner.Text = "FIND THE HIDDEN ELEVATOR"
+		objective.Text = "The power is dead. The maintenance elevator hides somewhere off the boiler room."
 	elseif phase == "FAILED" then
 		banner.TextColor3 = COLOR_RED
 		banner.Text = "THE NIGHT CLAIMED EVERYONE"

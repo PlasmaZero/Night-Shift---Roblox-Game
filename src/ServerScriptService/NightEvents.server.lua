@@ -24,11 +24,14 @@ local emergencyFolder = facility:WaitForChild("EmergencyLights")
 local function setBlackout(active)
 	workspace:SetAttribute(FLICKER_SUPPRESS_ATTR, active)
 	for _, fixture in lightsFolder:GetChildren() do
+		local dead = fixture:GetAttribute("Dead") == true -- broken fixtures stay broken
 		local light = fixture:FindFirstChildWhichIsA("Light")
 		if light then
-			light.Enabled = not active
+			light.Enabled = not active and not dead
 		end
-		fixture.Material = active and Enum.Material.SmoothPlastic or Enum.Material.Neon
+		if fixture.Name == "LightFixture" then
+			fixture.Material = (active or dead) and Enum.Material.SmoothPlastic or Enum.Material.Neon
+		end
 	end
 	for _, casing in emergencyFolder:GetChildren() do
 		local light = casing:FindFirstChildWhichIsA("Light")

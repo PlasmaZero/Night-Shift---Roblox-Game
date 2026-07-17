@@ -7,26 +7,29 @@
 
 	FLOOR PLAN (top-down, +Z is "north", 1 unit = 1 stud)
 
-	         X=-100          X=-40 X=-10 X=10                X=100
+	    X=-112 X=-100        X=-40 X=-10 X=10                X=100
 	  Z=114                  ┌────────┐
 	                         │BREAKER │        (task: breakers)
 	  Z=90   ┌───────────────┴───D────┴──────────────────────┐
 	         │                BACK CORRIDOR                   │
 	  Z=78   ├──────D─────────────┬═══┬─────────D─────────────┤
 	         │                    │ C │                        │
-	         │    BOILER ROOM    D│ O │D       STORAGE         │
-	         │  (valves/furnace)  │ R │   (crates/manifest)    │
-	  Z=35   ├────D───────────────┤ R ├──────────────────D────┤
-	         │                    │ I │                        │
-	         │    CAFETERIA      D│ D │D       OFFICES         │
-	         │  (mop/counter)     │ O │   (server/reports)     │
+	  Z=60 ┌─┤                    │ O │                        │
+	       │M│D   BOILER ROOM    D│ R │D       STORAGE         │
+	  Z=48 └─┤  (valves/furnace)  │ R │   (crates/manifest)    │
+	  Z=35   ├────D───────────────┤ I │──────────────────D────┤
+	         │                    │ D │                        │
+	         │    CAFETERIA      D│ O │D       OFFICES         │
+	         │  (mop/counter)     │ R │   (server/reports)     │
 	  Z=-10  ├───────D────────────┴═══┴────D──────────────────┤
 	         │                 MAIN HALL     (task: fire panel)│
 	  Z=-30  └───────────────┬────D────┬───────────────────────┘
 	                         │  LOBBY  │      (spawn, safe-ish)
-	  Z=-60                  └───╥───╥─┘
-	                             │ELEV│      (exit zone -> next night)
-	  Z=-70                      └────┘
+	  Z=-60                  └─────────┘
+
+	  M = HIDDEN MAINTENANCE EXIT: the escape elevator. Its unmarked doorway
+	  sits in the boiler room's west wall behind the furnace — no glowing sign
+	  outside, just a dark "MAINTENANCE" plate and a hazard stripe underfoot.
 
 	Everything position-driven below: see STATIONS (tasks), LOCKERS (hiding
 	spots), WAYPOINTS (entity patrol), EMERGENCY_LIGHTS, and the props section.
@@ -129,6 +132,11 @@ local function wall(x0, z0, x1, z1, gaps, name)
 		local cx, cz = x0 + ux * mid, z0 + uz * mid
 		local size = alongX and Vector3.new(b - a, height, WALL_T) or Vector3.new(WALL_T, height, b - a)
 		part(folders.Structure, size, CFrame.new(cx, yBottom + height / 2, cz), COLOR_WALL, Enum.Material.Concrete, name or "Wall")
+		if yBottom == FLOOR_Y and b - a > 1 then
+			-- dark baseboard along floor-level segments so rooms read as finished
+			local bbSize = alongX and Vector3.new(b - a, 0.5, WALL_T + 0.24) or Vector3.new(WALL_T + 0.24, 0.5, b - a)
+			part(folders.Structure, bbSize, CFrame.new(cx, FLOOR_Y + 0.25, cz), COLOR_WALL_TRIM, Enum.Material.Metal, "Baseboard")
+		end
 	end
 
 	table.sort(gaps or {}, function(g1, g2)
@@ -156,7 +164,7 @@ end
 -- name, x0, z0, x1, z1, floor color (rooms also get auto ceiling lights)
 local ROOMS = {
 	{ name = "Lobby", -20, -60, 20, -30, color = COLOR_FLOOR_HALL },
-	{ name = "Elevator", -6, -70, 6, -60, color = COLOR_FLOOR_HALL },
+	{ name = "MaintExit", -112, 48, -100, 60, color = Color3.fromRGB(48, 50, 54) },
 	{ name = "MainHall", -100, -30, 100, -10, color = COLOR_FLOOR_HALL },
 	{ name = "CentralCorridor", -10, -10, 10, 78, color = COLOR_FLOOR_HALL },
 	{ name = "BackCorridor", -100, 78, 100, 90, color = COLOR_FLOOR },
@@ -174,14 +182,14 @@ for _, r in ROOMS do
 end
 
 -- Walls (see the floor plan up top). gap.at = distance from the wall's start point.
-wall(-20, -60, 20, -60, { { at = 20, width = 8 } }) -- lobby south (elevator opening)
-wall(-6, -70, -6, -60, {}) -- elevator alcove west
-wall(6, -70, 6, -60, {}) -- elevator alcove east
-wall(-6, -70, 6, -70, {}) -- elevator alcove back
+wall(-20, -60, 20, -60, {}) -- lobby south
 wall(-20, -60, -20, -30, {}) -- lobby west
 wall(20, -60, 20, -30, {}) -- lobby east
 wall(-100, -30, 100, -30, { { at = 100, width = 8 } }) -- hall south (lobby doorway at X=0)
-wall(-100, -30, -100, 90, {}) -- facility west
+wall(-100, -30, -100, 90, { { at = 84, width = 4 } }) -- facility west (hidden maintenance doorway at Z=54)
+wall(-112, 48, -112, 60, {}) -- maintenance exit west
+wall(-112, 60, -100, 60, {}) -- maintenance exit north
+wall(-112, 48, -100, 48, {}) -- maintenance exit south
 wall(100, -30, 100, 90, {}) -- facility east
 wall(-100, 90, 100, 90, { { at = 75, width = DOOR_W } }) -- facility north (breaker door at X=-25)
 wall(-100, -10, 100, -10, { -- hall north: cafeteria door, corridor mouth, offices door
@@ -213,24 +221,42 @@ wall(-10, 90, -10, 114, {}) -- breaker room east
 local rng = Random.new(2026) -- deterministic build
 
 local function ceilingFixture(x, z)
+	-- housing frame + neon panel, with warm/cool color variance per fixture
+	local warmth = rng:NextNumber()
+	local panelColor = Color3.fromRGB(210, 218, 232):Lerp(Color3.fromRGB(238, 228, 200), warmth)
+	part(
+		folders.Lights,
+		Vector3.new(3.8, 0.25, 1.6),
+		CFrame.new(x, FLOOR_Y + WALL_H - 0.2, z),
+		COLOR_WALL_TRIM,
+		Enum.Material.Metal,
+		"LightHousing"
+	)
 	local fixture = part(
 		folders.Lights,
 		Vector3.new(3.4, 0.3, 1.2),
 		CFrame.new(x, FLOOR_Y + WALL_H - 0.35, z),
-		Color3.fromRGB(215, 218, 205),
+		panelColor,
 		Enum.Material.Neon,
 		"LightFixture"
 	)
 	local light = Instance.new("SurfaceLight")
 	light.Face = Enum.NormalId.Bottom
 	light.Angle = 130
-	light.Range = 17
-	light.Brightness = 0.7
-	light.Color = Color3.fromRGB(235, 235, 215)
+	light.Range = 18
+	light.Brightness = 0.8
+	light.Color = panelColor
 	light.Shadows = false
 	light.Parent = fixture
-	if rng:NextNumber() < 0.3 then
-		CollectionService:AddTag(light, "FlickerLight") -- ~30% of fixtures flicker
+	local roll = rng:NextNumber()
+	if roll < 0.08 then
+		-- dead fixture: permanent dark patch (NightEvents leaves these alone)
+		fixture:SetAttribute("Dead", true)
+		fixture.Material = Enum.Material.SmoothPlastic
+		fixture.Color = Color3.fromRGB(110, 112, 110)
+		light.Enabled = false
+	elseif roll < 0.36 then
+		CollectionService:AddTag(light, "FlickerLight") -- ~28% of fixtures flicker
 	end
 	return fixture
 end
@@ -254,6 +280,7 @@ local EMERGENCY_LIGHTS = { -- {x, z}
 	{ -55, 12 }, { -55, 60 }, { 55, 12 }, { 55, 60 }, -- rooms
 	{ -50, 84 }, { 50, 84 }, -- back corridor
 	{ 0, -45 }, { -25, 102 }, -- lobby, breaker room
+	{ -103, 51 }, -- hidden maintenance exit
 }
 for _, pos in EMERGENCY_LIGHTS do
 	local casing = part(
@@ -409,18 +436,31 @@ for i, wp in WAYPOINTS do
 	p.CanQuery = false
 end
 
--- ============================ EXIT ELEVATOR ================================
+-- ======================= HIDDEN MAINTENANCE EXIT ===========================
+-- The escape elevator hides in a small maintenance room OUTSIDE the boiler
+-- room's west wall, behind the furnace. Nothing glows on the facility side:
+-- just an unmarked 4-stud doorway, a dark "MAINTENANCE" plate you need a
+-- flashlight to read, and a hazard stripe underfoot. The EXIT sign and the
+-- red/green status light are only visible once you're inside.
 
--- exit trigger volume filling the alcove (GameManager listens to it)
-local exitZone = part(folders.Structure, Vector3.new(10, 9, 9), CFrame.new(0, FLOOR_Y + 4.5, -65), COLOR_WALL, Enum.Material.Plastic, "ExitZone")
+-- exit trigger volume filling the hidden room (GameManager listens to it)
+local exitZone = part(folders.Structure, Vector3.new(10, 9, 10), CFrame.new(-106, FLOOR_Y + 4.5, 54), COLOR_WALL, Enum.Material.Plastic, "ExitZone")
 exitZone.Transparency = 1
 exitZone.CanCollide = false
 exitZone.CanQuery = false -- must never block the entity-observation raycasts
 
--- glowing EXIT sign above the elevator door, readable from inside the lobby
-local sign = part(folders.Props, Vector3.new(4.4, 1.4, 0.3), CFrame.new(0, FLOOR_Y + 10.4, -59.2), Color3.fromRGB(10, 30, 12), Enum.Material.SmoothPlastic, "ExitSign")
+-- elevator doors on the room's far (west) wall
+part(folders.Props, Vector3.new(0.4, 10, 6.6), CFrame.new(-111.3, FLOOR_Y + 5, 54), COLOR_WALL_TRIM, Enum.Material.Metal, "ElevatorFrame")
+for _, doorZ in { 52.5, 55.5 } do
+	part(folders.Props, Vector3.new(0.35, 9, 2.85), CFrame.new(-111.05, FLOOR_Y + 4.5, doorZ), Color3.fromRGB(125, 128, 135), Enum.Material.Metal, "ElevatorDoor")
+end
+local seam = part(folders.Props, Vector3.new(0.3, 8.6, 0.18), CFrame.new(-110.95, FLOOR_Y + 4.3, 54), Color3.fromRGB(60, 220, 120), Enum.Material.Neon, "ElevatorSeam")
+seam.Transparency = 0.35
+
+-- glowing EXIT sign above the doors, readable only from inside the room
+local sign = part(folders.Props, Vector3.new(4.4, 1.4, 0.3), cfAt(-111.2, FLOOR_Y + 10.4, 54, "posX"), Color3.fromRGB(10, 30, 12), Enum.Material.SmoothPlastic, "ExitSign")
 local signGui = Instance.new("SurfaceGui")
-signGui.Face = Enum.NormalId.Back
+signGui.Face = Enum.NormalId.Front
 signGui.CanvasSize = Vector2.new(220, 70)
 signGui.Parent = sign
 local signText = Instance.new("TextLabel")
@@ -432,13 +472,35 @@ signText.Text = "EXIT"
 signText.TextColor3 = Color3.fromRGB(70, 255, 110)
 signText.Parent = signGui
 
--- status light beside the door: red during tasks, green when the exit opens
-local elevatorLight = part(folders.Props, Vector3.new(0.6, 0.6, 0.6), CFrame.new(5.2, FLOOR_Y + 8.5, -59.2), Color3.fromRGB(255, 40, 40), Enum.Material.Neon, "ElevatorLight")
+-- status light beside the doors: red during tasks, green when the exit opens
+local elevatorLight = part(folders.Props, Vector3.new(0.6, 0.6, 0.6), CFrame.new(-111, FLOOR_Y + 8.3, 58.2), Color3.fromRGB(255, 40, 40), Enum.Material.Neon, "ElevatorLight")
 local elevatorPoint = Instance.new("PointLight")
 elevatorPoint.Color = Color3.fromRGB(255, 40, 40)
-elevatorPoint.Range = 10
+elevatorPoint.Range = 12
 elevatorPoint.Brightness = 1.2
 elevatorPoint.Parent = elevatorLight
+
+-- boiler-room side of the doorway: subtle, findable, never glowing.
+-- dark plate beside the opening (flashlight reveals it)
+local maintPlate = part(folders.Props, Vector3.new(3.2, 1, 0.2), cfAt(-99.35, FLOOR_Y + 7.4, 58.6, "posX"), Color3.fromRGB(34, 36, 40), Enum.Material.SmoothPlastic, "MaintPlate")
+local plateGui = Instance.new("SurfaceGui")
+plateGui.Face = Enum.NormalId.Front
+plateGui.CanvasSize = Vector2.new(320, 100)
+plateGui.Parent = maintPlate
+local plateText = Instance.new("TextLabel")
+plateText.Size = UDim2.fromScale(1, 1)
+plateText.BackgroundTransparency = 1
+plateText.Font = Enum.Font.Code
+plateText.TextScaled = true
+plateText.Text = "MAINTENANCE"
+plateText.TextColor3 = Color3.fromRGB(125, 128, 120)
+plateText.Parent = plateGui
+-- hazard stripe across the threshold
+part(folders.Props, Vector3.new(1.6, 0.09, 4.2), CFrame.new(-100, FLOOR_Y + 0.045, 54), Color3.fromRGB(190, 160, 40), Enum.Material.SmoothPlastic, "HazardStripe")
+-- crates flanking the gap so it hides in the room's clutter
+part(folders.Props, Vector3.new(2.6, 2.6, 2.6), CFrame.new(-96.6, FLOOR_Y + 1.3, 50.4), Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "Crate")
+part(folders.Props, Vector3.new(2.6, 2.6, 2.6), CFrame.new(-96.6, FLOOR_Y + 1.3, 57.8), Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "Crate")
+part(folders.Props, Vector3.new(2.6, 2.6, 2.6), CFrame.new(-96.6, FLOOR_Y + 3.9, 57.8), Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "Crate")
 
 -- ============================== SPAWN & ENTITY =============================
 
@@ -458,8 +520,11 @@ entitySpawn.Transparency = 1
 entitySpawn.CanCollide = false
 entitySpawn.CanQuery = false
 
--- Tall, gaunt, near-black hunter rig with glowing red eyes. It glides
--- (Humanoid HipHeight) so it needs no animations; EntityAI drives it.
+-- Tall, gaunt, near-black hunter rig with glowing red eyes and a smoke
+-- shroud. Every part is ANCHORED: EntityAI moves the whole model with
+-- PivotTo each frame (kinematic — no Humanoid physics, which a legless
+-- custom rig can't be trusted with), so it needs no animations and can
+-- never fall over, sink, or get shoved.
 local function buildEntity()
 	local model = Instance.new("Model")
 	model.Name = "Entity"
@@ -468,8 +533,11 @@ local function buildEntity()
 	hrp.Name = "HumanoidRootPart"
 	hrp.Size = Vector3.new(2, 2, 1)
 	hrp.Transparency = 1
-	hrp.CanCollide = true
-	hrp.CFrame = entitySpawn.CFrame + Vector3.new(0, 2, 0)
+	hrp.Anchored = true
+	hrp.CanCollide = false
+	hrp.CanTouch = false
+	hrp.CanQuery = false
+	hrp.CFrame = entitySpawn.CFrame + Vector3.new(0, 0.6, 0) -- root rest height (EntityAI keeps it here)
 	hrp.Parent = model
 
 	local bodyColor = Color3.fromRGB(12, 12, 14)
@@ -478,43 +546,53 @@ local function buildEntity()
 		p.Size = size
 		p.Color = color or bodyColor
 		p.Material = material or Enum.Material.Slate
+		p.Anchored = true
 		p.CanCollide = false
-		p.Massless = true
-		p.CFrame = hrp.CFrame * CFrame.new(offset)
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CFrame = hrp.CFrame * offset
 		p.Name = name or "Limb"
 		p.Parent = model
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = hrp
-		weld.Part1 = p
-		weld.Parent = p
 		return p
 	end
 
-	limb(Vector3.new(2.6, 6.8, 1.4), Vector3.new(0, 0, 0), nil, nil, "Body")
-	local head = limb(Vector3.new(1.5, 1.5, 1.5), Vector3.new(0, 4.15, 0), nil, nil, "Head")
-	limb(Vector3.new(0.8, 5.4, 0.8), Vector3.new(-1.7, 0.1, 0), nil, nil, "ArmL")
-	limb(Vector3.new(0.8, 5.4, 0.8), Vector3.new(1.7, 0.1, 0), nil, nil, "ArmR")
-	limb(Vector3.new(0.3, 0.15, 0.1), Vector3.new(-0.34, 4.3, -0.75), Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeL")
-	limb(Vector3.new(0.3, 0.15, 0.1), Vector3.new(0.34, 4.3, -0.75), Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeR")
+	-- torso tapers out into a wide, ragged shroud instead of legs
+	limb(Vector3.new(2.4, 4.8, 1.4), CFrame.new(0, 1.4, 0), nil, nil, "Body")
+	limb(Vector3.new(3.0, 3.0, 1.8), CFrame.new(0, -1.8, 0), nil, nil, "Shroud")
+	local head = limb(Vector3.new(1.5, 1.5, 1.5), CFrame.new(0, 4.5, 0), nil, nil, "Head")
+	limb(Vector3.new(0.7, 5.6, 0.7), CFrame.new(-1.55, 0.4, 0) * CFrame.Angles(0, 0, math.rad(4)), nil, nil, "ArmL")
+	limb(Vector3.new(0.7, 5.6, 0.7), CFrame.new(1.55, 0.4, 0) * CFrame.Angles(0, 0, math.rad(-4)), nil, nil, "ArmR")
+	limb(Vector3.new(0.34, 0.16, 0.1), CFrame.new(-0.34, 4.65, -0.76), Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeL")
+	limb(Vector3.new(0.34, 0.16, 0.1), CFrame.new(0.34, 4.65, -0.76), Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeR")
 
+	-- EntityAI brightens this glow while it's chasing
 	local glow = Instance.new("PointLight")
+	glow.Name = "EyeGlow"
 	glow.Color = Color3.fromRGB(255, 30, 30)
 	glow.Range = 14
 	glow.Brightness = 0.8
 	glow.Shadows = false
 	glow.Parent = head
 
-	local humanoid = Instance.new("Humanoid")
-	humanoid.MaxHealth = 500
-	humanoid.Health = 500
-	humanoid.WalkSpeed = 0
-	humanoid.JumpPower = 0
-	humanoid.HipHeight = 2.6
-	humanoid.RequiresNeck = false
-	humanoid.BreakJointsOnDeath = false
-	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
-	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	humanoid.Parent = model
+	-- dark wisps curling off the shroud (built-in texture, no assets)
+	local wisp = Instance.new("ParticleEmitter")
+	wisp.Name = "Wisp"
+	wisp.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	wisp.Color = ColorSequence.new(Color3.fromRGB(30, 8, 8), Color3.fromRGB(5, 5, 7))
+	wisp.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.6),
+		NumberSequenceKeypoint.new(1, 3.2),
+	})
+	wisp.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	wisp.Lifetime = NumberRange.new(0.8, 1.5)
+	wisp.Rate = 7
+	wisp.Speed = NumberRange.new(0.4, 1)
+	wisp.Acceleration = Vector3.new(0, 1.4, 0)
+	wisp.LockedToPart = false
+	wisp.Parent = model:FindFirstChild("Shroud")
 
 	model.PrimaryPart = hrp
 	return model
@@ -645,6 +723,15 @@ local function setupLighting()
 		cc.TintColor = Color3.fromRGB(235, 240, 255)
 		cc.Parent = Lighting
 	end
+	if not Lighting:FindFirstChild("BaseBloom") then
+		-- soft halo on neon (fixtures, station glow, the entity's eyes)
+		local bloom = Instance.new("BloomEffect")
+		bloom.Name = "BaseBloom"
+		bloom.Intensity = 0.35
+		bloom.Size = 24
+		bloom.Threshold = 1.05
+		bloom.Parent = Lighting
+	end
 	if AMBIENT_LOOP_ID ~= 0 then
 		local ambient = Instance.new("Sound")
 		ambient.Name = "AmbientLoop"
@@ -680,10 +767,7 @@ exitZone.Parent = workspace -- root-level: GameManager does workspace:WaitForChi
 entitySpawn.Parent = workspace
 
 local entity = buildEntity()
-entity.Parent = workspace
-pcall(function()
-	entity.PrimaryPart:SetNetworkOwner(nil) -- server drives the entity, no client stutter
-end)
+entity.Parent = workspace -- fully anchored; EntityAI PivotTo's it server-side
 
 setupLighting()
 

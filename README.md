@@ -8,8 +8,8 @@ A Roblox survival horror game: complete janitor tasks during 5 escalating nights
 
 1. Round starts → players spawn in the facility lobby (PREP)
 2. Night begins → 2 + night random task stations light up red across the facility (TASKS)
-3. The entity patrols. **It freezes while any player looks at it. It moves when nobody does.** Completing a task makes noise it comes to investigate.
-4. Finish every task → **the power dies** → sprint back to the exit elevator in emergency-red darkness (ESCAPE)
+3. The entity patrols. **It freezes while any player looks at it. It moves when nobody does.** If it sees you it chases you; moving nearby gives you away by sound; completing a task makes noise it comes to investigate.
+4. Finish every task → **the power dies** → find the **hidden maintenance elevator** behind the boiler-room furnace in emergency-red darkness (ESCAPE)
 5. Each night: more tasks, a faster entity, more blackouts
 6. Death → jumpscare → respawn (if everyone is down at once, the night restarts)
 7. Beat Night 5 → survive screen → the shift loops
@@ -44,7 +44,7 @@ src/
   ServerScriptService/
     MapBuilder.server.lua                 Builds the ENTIRE facility + entity rig in code
     GameManager.server.lua                Night/phase state machine (PREP/TASKS/ESCAPE/FAILED/WON)
-    EntityAI.server.lua                   Freeze-when-seen hunter (patrol/investigate/hunt/attack)
+    EntityAI.server.lua                   Freeze-when-seen hunter (patrol/chase-on-sight/search/attack)
     SprintService.server.lua              Server-authoritative sprint + stamina
     FlashlightServer.server.lua           Replicates your beam to other players
     TaskStation.server.lua                Per-night random task activation (tag: TaskStation)
