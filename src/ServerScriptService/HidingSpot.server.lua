@@ -1,12 +1,13 @@
 --[[
 	HidingSpot (Script -> ServerScriptService)
 	Any part tagged "HidingSpot" becomes an enter/exit locker. MapBuilder tags
-	the invisible interior volume of each hollow locker it builds, so hiding
-	players stand inside the shell and can watch through the vent slit in
-	first person.
+	each locker's DOOR, so the prompt can require line of sight and never
+	bleeds through walls; the door's "HideCFrame" attribute (optional) is
+	where the hider actually stands — inside the hollow shell, eyes at the
+	vent slit.
 
 	Hidden players get a "Hidden" attribute on their character:
-	  - EntityAI stops targeting them
+	  - EntityAI stops seeing/hearing them
 	  - SprintService blocks sprinting (and stamina regens meanwhile)
 
 	Anti-cheese: you can't dive into a locker while the entity is right on top
@@ -32,8 +33,8 @@ local function setupLocker(part)
 	prompt.ActionText = "Hide"
 	prompt.ObjectText = "Locker"
 	prompt.HoldDuration = 0.5
-	prompt.RequiresLineOfSight = false -- the locker shell would block it
-	prompt.MaxActivationDistance = 7
+	prompt.RequiresLineOfSight = true -- the tag is on the door, so this never shows through walls
+	prompt.MaxActivationDistance = 6
 	prompt.Parent = part
 
 	local occupant = nil -- Player currently inside
@@ -47,6 +48,7 @@ local function setupLocker(part)
 		end
 		table.clear(occupantConns)
 		prompt.ActionText = "Hide"
+		prompt.RequiresLineOfSight = true
 
 		local char = player and player.Character
 		if char then
@@ -55,7 +57,7 @@ local function setupLocker(part)
 			if hrp then
 				hrp.Anchored = false
 				if exitThroughDoor then
-					hrp.CFrame = part.CFrame + part.CFrame.LookVector * 4
+					hrp.CFrame = part.CFrame + part.CFrame.LookVector * 3
 				end
 			end
 		end
@@ -75,9 +77,10 @@ local function setupLocker(part)
 			end
 			occupant = player
 			char:SetAttribute("Hidden", true)
-			hrp.CFrame = part.CFrame -- inside the shell, facing the vent slit
+			hrp.CFrame = part:GetAttribute("HideCFrame") or part.CFrame -- inside the shell
 			hrp.Anchored = true
 			prompt.ActionText = "Exit"
+			prompt.RequiresLineOfSight = false -- the occupant is behind the door; keep Exit visible
 
 			-- never leave a locker latched to a dead/gone occupant
 			table.insert(occupantConns, humanoid.Died:Connect(function()

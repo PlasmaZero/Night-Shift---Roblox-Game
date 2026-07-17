@@ -178,8 +178,8 @@ NightChanged.OnClientEvent:Connect(function(night, tasksLeft, phase)
 		objective.Text = "Hold E at the glowing red stations. Looking at it freezes it."
 	elseif phase == "ESCAPE" then
 		banner.TextColor3 = COLOR_GREEN
-		banner.Text = "GET TO THE ELEVATOR"
-		objective.Text = "The power is dead. It knows. Run."
+		banner.Text = "FIND THE SERVICE ELEVATOR"
+		objective.Text = "Far end of the back corridor — follow the green glow. Run."
 	elseif phase == "FAILED" then
 		banner.TextColor3 = COLOR_RED
 		banner.Text = "THE NIGHT CLAIMED EVERYONE"

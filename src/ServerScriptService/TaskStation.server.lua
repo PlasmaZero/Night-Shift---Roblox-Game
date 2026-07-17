@@ -60,7 +60,7 @@ local function setupStation(part)
 	prompt.ActionText = "Complete Task"
 	prompt.ObjectText = part:GetAttribute("TaskName") or "Maintenance"
 	prompt.HoldDuration = part:GetAttribute("HoldTime") or 4
-	prompt.RequiresLineOfSight = false
+	prompt.RequiresLineOfSight = true -- never show the prompt through a wall
 	prompt.MaxActivationDistance = 8
 	prompt.Enabled = false
 	prompt.Parent = part
@@ -70,7 +70,7 @@ local function setupStation(part)
 	light.Color = COLOR_ACTIVE
 	light.Range = 12
 	light.Brightness = 1.2
-	light.Shadows = false
+	light.Shadows = true -- and never leak the glow through a wall either
 	light.Enabled = false
 	light.Parent = part
 

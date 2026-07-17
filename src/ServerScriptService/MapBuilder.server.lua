@@ -2,31 +2,34 @@
 	MapBuilder (Script -> ServerScriptService)
 	Builds the ENTIRE one-level facility in code at server start: floors, walls
 	(with door cutouts), ceilings, lights, props, lockers, task stations,
-	patrol waypoints, the exit elevator, the spawn pad, and the Entity rig.
-	No manual Studio building or tagging required.
+	patrol waypoints, the hidden exit elevator, the spawn pad, and the Entity
+	rig. No manual Studio building or tagging required.
 
 	FLOOR PLAN (top-down, +Z is "north", 1 unit = 1 stud)
 
-	         X=-100          X=-40 X=-10 X=10                X=100
-	  Z=114                  ┌────────┐
-	                         │BREAKER │        (task: breakers)
-	  Z=90   ┌───────────────┴───D────┴──────────────────────┐
-	         │                BACK CORRIDOR                   │
-	  Z=78   ├──────D─────────────┬═══┬─────────D─────────────┤
-	         │                    │ C │                        │
-	         │    BOILER ROOM    D│ O │D       STORAGE         │
-	         │  (valves/furnace)  │ R │   (crates/manifest)    │
-	  Z=35   ├────D───────────────┤ R ├──────────────────D────┤
-	         │                    │ I │                        │
-	         │    CAFETERIA      D│ D │D       OFFICES         │
-	         │  (mop/counter)     │ O │   (server/reports)     │
-	  Z=-10  ├───────D────────────┴═══┴────D──────────────────┤
-	         │                 MAIN HALL     (task: fire panel)│
-	  Z=-30  └───────────────┬────D────┬───────────────────────┘
+	         X=-100          X=-40 X=-10 X=10      X=60  X=80  X=100
+	  Z=114                  ┌────────┐              ┌────────┐
+	                         │BREAKER │              │SERVICE │   <- hidden exit
+	                         │ (task) │              │ELEVATOR│      (Z 90..104)
+	  Z=90   ┌───────────────┴───D────┴──────────────┴───D────┴──┐
+	         │                BACK CORRIDOR                       │
+	  Z=78   ├──────D─────────────┬═══┬─────────D─────────────────┤
+	         │                    │ C │                           │
+	         │    BOILER ROOM    D│ O │D       STORAGE            │
+	         │  (valves/furnace)  │ R │   (crates/manifest)       │
+	  Z=35   ├────D───────────────┤ R ├──────────────────D────────┤
+	         │                    │ I │                           │
+	         │    CAFETERIA      D│ D │D       OFFICES            │
+	         │  (mop/counter)     │ O │   (server/reports)        │
+	  Z=-10  ├───────D────────────┴═══┴────D─────────────────────┤
+	         │                 MAIN HALL     (task: fire panel)   │
+	  Z=-30  └───────────────┬────D────┬──────────────────────────┘
 	                         │  LOBBY  │      (spawn, safe-ish)
-	  Z=-60                  └───╥───╥─┘
-	                             │ELEV│      (exit zone -> next night)
-	  Z=-70                      └────┘
+	  Z=-60                  └─────────┘
+
+	The exit is deliberately tucked away: a service elevator behind the far
+	end of the back corridor. Its status light leaks green under the door
+	when the escape opens.
 
 	Everything position-driven below: see STATIONS (tasks), LOCKERS (hiding
 	spots), WAYPOINTS (entity patrol), EMERGENCY_LIGHTS, and the props section.
@@ -39,6 +42,7 @@
 	  workspace/EntitySpawn    - entity reset point          (GameManager)
 	  workspace/ExitZone       - elevator trigger volume     (GameManager)
 	  Tags: TaskStation, HidingSpot, FlickerLight
+	  Locker doors carry a "HideCFrame" attribute (where hiders stand inside).
 ]]
 
 local Lighting = game:GetService("Lighting")
@@ -50,16 +54,20 @@ local FLOOR_Y = 1 -- top surface of the floor (raised so a template Baseplate ne
 local WALL_H = 12 -- walls run FLOOR_Y .. FLOOR_Y + WALL_H
 local WALL_T = 1 -- wall thickness
 local DOOR_H = 9 -- door opening height
-local DOOR_W = 6 -- standard door width (corridor mouths use 10)
+local DOOR_W = 8 -- door width (roomy: the entity's pathfinding needs clearance)
+local MOUTH_W = 12 -- corridor mouth width
+local BAND_H = 3.5 -- height of the darker painted band at the bottom of walls
 
-local COLOR_WALL = Color3.fromRGB(86, 92, 102)
-local COLOR_WALL_TRIM = Color3.fromRGB(48, 52, 60)
+local COLOR_WALL_UPPER = Color3.fromRGB(96, 100, 108)
+local COLOR_WALL_LOWER = Color3.fromRGB(52, 58, 66)
+local COLOR_WALL_TRIM = Color3.fromRGB(40, 44, 52)
 local COLOR_FLOOR = Color3.fromRGB(62, 64, 70)
 local COLOR_FLOOR_HALL = Color3.fromRGB(70, 72, 80)
-local COLOR_CEILING = Color3.fromRGB(40, 42, 48)
+local COLOR_CEILING = Color3.fromRGB(30, 32, 36)
 local COLOR_METAL = Color3.fromRGB(95, 98, 105)
 local COLOR_LOCKER = Color3.fromRGB(56, 74, 86)
 local COLOR_PROP = Color3.fromRGB(84, 78, 68)
+local COLOR_HAZARD = Color3.fromRGB(150, 125, 35) -- worn safety yellow
 
 -- Optional audio (0 = skipped). Paste your own asset ids to enable.
 local AMBIENT_LOOP_ID = 0 -- low facility drone, played in SoundService
@@ -83,7 +91,7 @@ local function part(parent, size, cframe, color, material, name)
 	p.Anchored = true
 	p.Size = size
 	p.CFrame = cframe
-	p.Color = color or COLOR_WALL
+	p.Color = color or COLOR_WALL_UPPER
 	p.Material = material or Enum.Material.Concrete
 	p.Name = name or "Part"
 	p.TopSurface = Enum.SurfaceType.Smooth
@@ -113,7 +121,9 @@ end
 --[[
 	Axis-aligned wall from (x0,z0) to (x1,z1) with door gaps.
 	gaps = { {at = distance along the wall from its start, width = studs}, ... }
-	Every gap gets a header (wall above the opening) and dark trim jambs.
+	Full-height stretches are built two-tone (dark band + lighter upper) and
+	every gap gets a header plus flush trim jambs that do NOT narrow the
+	opening (the entity's navmesh needs the full width).
 ]]
 local function wall(x0, z0, x1, z1, gaps, name)
 	local dx, dz = x1 - x0, z1 - z0
@@ -121,14 +131,23 @@ local function wall(x0, z0, x1, z1, gaps, name)
 	local ux, uz = dx / length, dz / length
 	local alongX = math.abs(dx) > 0
 
-	local function segment(a, b, yBottom, height)
+	local function piece(a, b, yBottom, height, color, material)
 		if b - a < 0.05 then
 			return
 		end
 		local mid = (a + b) / 2
 		local cx, cz = x0 + ux * mid, z0 + uz * mid
 		local size = alongX and Vector3.new(b - a, height, WALL_T) or Vector3.new(WALL_T, height, b - a)
-		part(folders.Structure, size, CFrame.new(cx, yBottom + height / 2, cz), COLOR_WALL, Enum.Material.Concrete, name or "Wall")
+		part(folders.Structure, size, CFrame.new(cx, yBottom + height / 2, cz), color, material or Enum.Material.Concrete, name or "Wall")
+	end
+
+	local function segment(a, b, yBottom, height)
+		if yBottom == FLOOR_Y and height == WALL_H then
+			piece(a, b, FLOOR_Y, BAND_H, COLOR_WALL_LOWER, Enum.Material.Metal) -- painted lower band
+			piece(a, b, FLOOR_Y + BAND_H, WALL_H - BAND_H, COLOR_WALL_UPPER)
+		else
+			piece(a, b, yBottom, height, COLOR_WALL_UPPER)
+		end
 	end
 
 	table.sort(gaps or {}, function(g1, g2)
@@ -140,8 +159,8 @@ local function wall(x0, z0, x1, z1, gaps, name)
 		local a, b = gap.at - gap.width / 2, gap.at + gap.width / 2
 		segment(cursor, a, FLOOR_Y, WALL_H) -- solid piece before the gap
 		segment(a, b, FLOOR_Y + DOOR_H, WALL_H - DOOR_H) -- header above the doorway
-		-- trim jambs on both sides of the opening
-		for _, edge in { a, b } do
+		-- flush trim jambs, fully inside the solid wall so the opening stays clear
+		for _, edge in { a - 0.31, b + 0.31 } do
 			local jx, jz = x0 + ux * edge, z0 + uz * edge
 			local size = alongX and Vector3.new(0.6, DOOR_H, WALL_T + 0.25) or Vector3.new(WALL_T + 0.25, DOOR_H, 0.6)
 			part(folders.Structure, size, CFrame.new(jx, FLOOR_Y + DOOR_H / 2, jz), COLOR_WALL_TRIM, Enum.Material.Metal, "DoorTrim")
@@ -156,7 +175,6 @@ end
 -- name, x0, z0, x1, z1, floor color (rooms also get auto ceiling lights)
 local ROOMS = {
 	{ name = "Lobby", -20, -60, 20, -30, color = COLOR_FLOOR_HALL },
-	{ name = "Elevator", -6, -70, 6, -60, color = COLOR_FLOOR_HALL },
 	{ name = "MainHall", -100, -30, 100, -10, color = COLOR_FLOOR_HALL },
 	{ name = "CentralCorridor", -10, -10, 10, 78, color = COLOR_FLOOR_HALL },
 	{ name = "BackCorridor", -100, 78, 100, 90, color = COLOR_FLOOR },
@@ -165,6 +183,7 @@ local ROOMS = {
 	{ name = "Offices", 10, -10, 100, 35, color = Color3.fromRGB(66, 68, 74) },
 	{ name = "Storage", 10, 35, 100, 78, color = COLOR_FLOOR },
 	{ name = "BreakerRoom", -40, 90, -10, 114, color = Color3.fromRGB(52, 50, 54) },
+	{ name = "ServiceElevator", 60, 90, 80, 104, color = Color3.fromRGB(48, 50, 56) }, -- the hidden exit
 }
 
 for _, r in ROOMS do
@@ -174,19 +193,19 @@ for _, r in ROOMS do
 end
 
 -- Walls (see the floor plan up top). gap.at = distance from the wall's start point.
-wall(-20, -60, 20, -60, { { at = 20, width = 8 } }) -- lobby south (elevator opening)
-wall(-6, -70, -6, -60, {}) -- elevator alcove west
-wall(6, -70, 6, -60, {}) -- elevator alcove east
-wall(-6, -70, 6, -70, {}) -- elevator alcove back
+wall(-20, -60, 20, -60, {}) -- lobby south (solid — the exit is elsewhere now)
 wall(-20, -60, -20, -30, {}) -- lobby west
 wall(20, -60, 20, -30, {}) -- lobby east
-wall(-100, -30, 100, -30, { { at = 100, width = 8 } }) -- hall south (lobby doorway at X=0)
+wall(-100, -30, 100, -30, { { at = 100, width = DOOR_W } }) -- hall south (lobby doorway at X=0)
 wall(-100, -30, -100, 90, {}) -- facility west
 wall(100, -30, 100, 90, {}) -- facility east
-wall(-100, 90, 100, 90, { { at = 75, width = DOOR_W } }) -- facility north (breaker door at X=-25)
+wall(-100, 90, 100, 90, { -- facility north: breaker door (X=-25) + service elevator door (X=70)
+	{ at = 75, width = DOOR_W },
+	{ at = 170, width = DOOR_W },
+})
 wall(-100, -10, 100, -10, { -- hall north: cafeteria door, corridor mouth, offices door
 	{ at = 45, width = DOOR_W }, -- X=-55
-	{ at = 100, width = 10 }, -- X=0
+	{ at = 100, width = MOUTH_W }, -- X=0
 	{ at = 155, width = DOOR_W }, -- X=55
 })
 wall(-10, -10, -10, 78, { -- corridor west: cafeteria + boiler doors
@@ -201,12 +220,15 @@ wall(-100, 35, -10, 35, { { at = 15, width = DOOR_W } }) -- cafeteria/boiler div
 wall(10, 35, 100, 35, { { at = 75, width = DOOR_W } }) -- offices/storage divider (door at X=85)
 wall(-100, 78, 100, 78, { -- back corridor south: boiler door, corridor mouth, storage door
 	{ at = 45, width = DOOR_W }, -- X=-55
-	{ at = 100, width = 10 }, -- X=0
+	{ at = 100, width = MOUTH_W }, -- X=0
 	{ at = 155, width = DOOR_W }, -- X=55
 })
 wall(-40, 90, -40, 114, {}) -- breaker room west
 wall(-40, 114, -10, 114, {}) -- breaker room north
 wall(-10, 90, -10, 114, {}) -- breaker room east
+wall(60, 90, 60, 104, {}) -- service elevator west
+wall(60, 104, 80, 104, {}) -- service elevator north
+wall(80, 90, 80, 104, {}) -- service elevator east
 
 -- ============================= CEILING LIGHTS ==============================
 
@@ -217,16 +239,16 @@ local function ceilingFixture(x, z)
 		folders.Lights,
 		Vector3.new(3.4, 0.3, 1.2),
 		CFrame.new(x, FLOOR_Y + WALL_H - 0.35, z),
-		Color3.fromRGB(215, 218, 205),
+		Color3.fromRGB(210, 214, 208),
 		Enum.Material.Neon,
 		"LightFixture"
 	)
 	local light = Instance.new("SurfaceLight")
 	light.Face = Enum.NormalId.Bottom
 	light.Angle = 130
-	light.Range = 17
-	light.Brightness = 0.7
-	light.Color = Color3.fromRGB(235, 235, 215)
+	light.Range = 15
+	light.Brightness = 0.55
+	light.Color = Color3.fromRGB(225, 230, 238) -- cold institutional white
 	light.Shadows = false
 	light.Parent = fixture
 	if rng:NextNumber() < 0.3 then
@@ -253,7 +275,7 @@ local EMERGENCY_LIGHTS = { -- {x, z}
 	{ 0, 10 }, { 0, 44 }, { 0, 74 }, -- central corridor
 	{ -55, 12 }, { -55, 60 }, { 55, 12 }, { 55, 60 }, -- rooms
 	{ -50, 84 }, { 50, 84 }, -- back corridor
-	{ 0, -45 }, { -25, 102 }, -- lobby, breaker room
+	{ 0, -45 }, { -25, 102 }, { 70, 97 }, -- lobby, breaker room, service elevator
 }
 for _, pos in EMERGENCY_LIGHTS do
 	local casing = part(
@@ -268,14 +290,16 @@ for _, pos in EMERGENCY_LIGHTS do
 	light.Color = Color3.fromRGB(255, 40, 30)
 	light.Range = 22
 	light.Brightness = 1.4
-	light.Shadows = false
+	light.Shadows = true -- red pools that respect walls sell the blackout
 	light.Enabled = false
 	light.Parent = casing
 end
 
 -- ============================= HIDING LOCKERS ==============================
 -- Hollow metal lockers with an eye-level vent slit so hiding works in first
--- person: you can genuinely watch the entity walk past through the slit.
+-- person. The tagged HidingSpot is the DOOR (so its prompt can require line
+-- of sight and never leak through walls); the door's "HideCFrame" attribute
+-- is where the hider actually stands inside the shell.
 
 local function buildLocker(x, z, facing)
 	local cf = cfAt(x, FLOOR_Y, z, facing) -- LookVector points OUT of the door
@@ -293,7 +317,7 @@ local function buildLocker(x, z, facing)
 	piece(Vector3.new(W, 0.25, D), Vector3.new(0, H - 0.125, 0), nil, "Top")
 	-- door front (local -Z), split so a vent slit remains at camera height (~4..5.4)
 	local doorColor = Color3.fromRGB(48, 64, 75)
-	piece(Vector3.new(W, 4.0, 0.25), Vector3.new(0, 2.0, -D / 2 + 0.125), doorColor, "DoorLower")
+	local doorLower = piece(Vector3.new(W, 4.0, 0.25), Vector3.new(0, 2.0, -D / 2 + 0.125), doorColor, "HidingSpot")
 	piece(Vector3.new(W, 1.6, 0.25), Vector3.new(0, 6.2, -D / 2 + 0.125), doorColor, "DoorUpper")
 	-- three thin vent bars across the slit
 	for i = 1, 3 do
@@ -302,12 +326,9 @@ local function buildLocker(x, z, facing)
 	local handle = piece(Vector3.new(0.2, 0.8, 0.2), Vector3.new(W / 2 - 0.5, 3.4, -D / 2 - 0.05), Color3.fromRGB(160, 160, 160), "Handle")
 	handle.Material = Enum.Material.Metal
 
-	-- invisible interior volume = the tagged HidingSpot (players teleport to its CFrame)
-	local interior = part(model, Vector3.new(W - 0.6, H - 0.5, D - 0.6), cf * CFrame.new(0, H / 2, 0), COLOR_LOCKER, Enum.Material.Metal, "HidingSpot")
-	interior.Transparency = 1
-	interior.CanCollide = false
-	interior.CanQuery = false -- sightline checks should only hit the shell, not this volume
-	CollectionService:AddTag(interior, "HidingSpot")
+	-- where the hider stands: centered inside the shell, eyes at the vent slit
+	doorLower:SetAttribute("HideCFrame", cf * CFrame.new(0, H / 2, 0))
+	CollectionService:AddTag(doorLower, "HidingSpot")
 
 	model.Parent = folders.Lockers
 end
@@ -403,24 +424,28 @@ local WAYPOINTS = { -- {x, z}
 local waypointFolder = Instance.new("Folder")
 waypointFolder.Name = "Waypoints"
 for i, wp in WAYPOINTS do
-	local p = part(waypointFolder, Vector3.new(1, 1, 1), CFrame.new(wp[1], FLOOR_Y + 1, wp[2]), COLOR_WALL, Enum.Material.Plastic, "WP" .. i)
+	local p = part(waypointFolder, Vector3.new(1, 1, 1), CFrame.new(wp[1], FLOOR_Y + 1, wp[2]), COLOR_WALL_UPPER, Enum.Material.Plastic, "WP" .. i)
 	p.Transparency = 1
 	p.CanCollide = false
 	p.CanQuery = false
 end
 
--- ============================ EXIT ELEVATOR ================================
+-- ==================== SERVICE ELEVATOR (the hidden exit) ===================
 
--- exit trigger volume filling the alcove (GameManager listens to it)
-local exitZone = part(folders.Structure, Vector3.new(10, 9, 9), CFrame.new(0, FLOOR_Y + 4.5, -65), COLOR_WALL, Enum.Material.Plastic, "ExitZone")
+-- exit trigger volume filling most of the room (GameManager listens to it)
+local exitZone = part(folders.Structure, Vector3.new(16, 9, 11), CFrame.new(70, FLOOR_Y + 4.5, 97.5), COLOR_WALL_UPPER, Enum.Material.Plastic, "ExitZone")
 exitZone.Transparency = 1
 exitZone.CanCollide = false
 exitZone.CanQuery = false -- must never block the entity-observation raycasts
 
--- glowing EXIT sign above the elevator door, readable from inside the lobby
-local sign = part(folders.Props, Vector3.new(4.4, 1.4, 0.3), CFrame.new(0, FLOOR_Y + 10.4, -59.2), Color3.fromRGB(10, 30, 12), Enum.Material.SmoothPlastic, "ExitSign")
+-- freight-elevator dressing: diamond-plate floor + hazard threshold
+part(folders.Props, Vector3.new(18, 0.16, 12.6), CFrame.new(70, FLOOR_Y + 0.08, 97.2), Color3.fromRGB(70, 74, 80), Enum.Material.DiamondPlate, "ElevatorPlate")
+part(folders.Props, Vector3.new(DOOR_W, 0.18, 1), CFrame.new(70, FLOOR_Y + 0.09, 91.2), COLOR_HAZARD, Enum.Material.SmoothPlastic, "Threshold")
+
+-- small EXIT sign above the door on the corridor side (visible only up close in the dark)
+local sign = part(folders.Props, Vector3.new(4.4, 1.4, 0.3), CFrame.new(70, FLOOR_Y + 10.4, 89.2), Color3.fromRGB(10, 30, 12), Enum.Material.SmoothPlastic, "ExitSign")
 local signGui = Instance.new("SurfaceGui")
-signGui.Face = Enum.NormalId.Back
+signGui.Face = Enum.NormalId.Front -- part is unrotated: Front (-Z) faces the corridor
 signGui.CanvasSize = Vector2.new(220, 70)
 signGui.Parent = sign
 local signText = Instance.new("TextLabel")
@@ -432,11 +457,13 @@ signText.Text = "EXIT"
 signText.TextColor3 = Color3.fromRGB(70, 255, 110)
 signText.Parent = signGui
 
--- status light beside the door: red during tasks, green when the exit opens
-local elevatorLight = part(folders.Props, Vector3.new(0.6, 0.6, 0.6), CFrame.new(5.2, FLOOR_Y + 8.5, -59.2), Color3.fromRGB(255, 40, 40), Enum.Material.Neon, "ElevatorLight")
+-- status light beside the door: red during tasks, green when the exit opens.
+-- Shadows stay OFF on purpose — the green glow leaking into the dark corridor
+-- is the breadcrumb that leads players to the hidden exit.
+local elevatorLight = part(folders.Props, Vector3.new(0.6, 0.6, 0.6), CFrame.new(75.4, FLOOR_Y + 8.5, 89.2), Color3.fromRGB(255, 40, 40), Enum.Material.Neon, "ElevatorLight")
 local elevatorPoint = Instance.new("PointLight")
 elevatorPoint.Color = Color3.fromRGB(255, 40, 40)
-elevatorPoint.Range = 10
+elevatorPoint.Range = 12
 elevatorPoint.Brightness = 1.2
 elevatorPoint.Parent = elevatorLight
 
@@ -453,13 +480,14 @@ spawnPad.Material = Enum.Material.SmoothPlastic
 spawnPad.Neutral = true
 spawnPad.Duration = 0
 
-local entitySpawn = part(folders.Structure, Vector3.new(1, 1, 1), CFrame.new(-25, FLOOR_Y + 3, 102), COLOR_WALL, Enum.Material.Plastic, "EntitySpawn")
+local entitySpawn = part(folders.Structure, Vector3.new(1, 1, 1), CFrame.new(-25, FLOOR_Y + 3, 102), COLOR_WALL_UPPER, Enum.Material.Plastic, "EntitySpawn")
 entitySpawn.Transparency = 1
 entitySpawn.CanCollide = false
 entitySpawn.CanQuery = false
 
--- Tall, gaunt, near-black hunter rig with glowing red eyes. It glides
--- (Humanoid HipHeight) so it needs no animations; EntityAI drives it.
+-- Tall, gaunt, near-black hunter rig with glowing red eyes and a faint dark
+-- haze. It glides (Humanoid HipHeight) so it needs no animations; EntityAI
+-- drives it.
 local function buildEntity()
 	local model = Instance.new("Model")
 	model.Name = "Entity"
@@ -473,14 +501,14 @@ local function buildEntity()
 	hrp.Parent = model
 
 	local bodyColor = Color3.fromRGB(12, 12, 14)
-	local function limb(size, offset, color, material, name)
+	local function limb(size, offset, tilt, color, material, name)
 		local p = Instance.new("Part")
 		p.Size = size
 		p.Color = color or bodyColor
 		p.Material = material or Enum.Material.Slate
 		p.CanCollide = false
 		p.Massless = true
-		p.CFrame = hrp.CFrame * CFrame.new(offset)
+		p.CFrame = hrp.CFrame * CFrame.new(offset) * CFrame.Angles(math.rad(tilt or 0), 0, 0)
 		p.Name = name or "Limb"
 		p.Parent = model
 		local weld = Instance.new("WeldConstraint")
@@ -490,12 +518,12 @@ local function buildEntity()
 		return p
 	end
 
-	limb(Vector3.new(2.6, 6.8, 1.4), Vector3.new(0, 0, 0), nil, nil, "Body")
-	local head = limb(Vector3.new(1.5, 1.5, 1.5), Vector3.new(0, 4.15, 0), nil, nil, "Head")
-	limb(Vector3.new(0.8, 5.4, 0.8), Vector3.new(-1.7, 0.1, 0), nil, nil, "ArmL")
-	limb(Vector3.new(0.8, 5.4, 0.8), Vector3.new(1.7, 0.1, 0), nil, nil, "ArmR")
-	limb(Vector3.new(0.3, 0.15, 0.1), Vector3.new(-0.34, 4.3, -0.75), Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeL")
-	limb(Vector3.new(0.3, 0.15, 0.1), Vector3.new(0.34, 4.3, -0.75), Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeR")
+	local body = limb(Vector3.new(2.6, 6.8, 1.4), Vector3.new(0, 0, -0.1), -7, nil, nil, "Body") -- hunched forward
+	local head = limb(Vector3.new(1.5, 1.5, 1.5), Vector3.new(0, 4.05, -0.5), -4, nil, nil, "Head")
+	limb(Vector3.new(0.8, 5.4, 0.8), Vector3.new(-1.7, 0.1, -0.15), -5, nil, nil, "ArmL")
+	limb(Vector3.new(0.8, 5.4, 0.8), Vector3.new(1.7, 0.1, -0.15), -5, nil, nil, "ArmR")
+	limb(Vector3.new(0.3, 0.15, 0.1), Vector3.new(-0.34, 4.15, -1.28), 0, Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeL")
+	limb(Vector3.new(0.3, 0.15, 0.1), Vector3.new(0.34, 4.15, -1.28), 0, Color3.fromRGB(255, 30, 30), Enum.Material.Neon, "EyeR")
 
 	local glow = Instance.new("PointLight")
 	glow.Color = Color3.fromRGB(255, 30, 30)
@@ -503,6 +531,16 @@ local function buildEntity()
 	glow.Brightness = 0.8
 	glow.Shadows = false
 	glow.Parent = head
+
+	local wisps = Instance.new("ParticleEmitter") -- slow dark haze bleeding off it
+	wisps.Color = ColorSequence.new(Color3.fromRGB(10, 10, 12))
+	wisps.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.5), NumberSequenceKeypoint.new(1, 3.5) })
+	wisps.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.6), NumberSequenceKeypoint.new(1, 1) })
+	wisps.Lifetime = NumberRange.new(1, 1.8)
+	wisps.Rate = 7
+	wisps.Speed = NumberRange.new(0.2, 0.6)
+	wisps.LightEmission = 0
+	wisps.Parent = body
 
 	local humanoid = Instance.new("Humanoid")
 	humanoid.MaxHealth = 500
@@ -516,6 +554,12 @@ local function buildEntity()
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.Parent = model
 
+	-- never let physics states glitch it onto the floor
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+
 	model.PrimaryPart = hrp
 	return model
 end
@@ -528,14 +572,33 @@ local function box(size, x, y, z, color, material, facing, name)
 	return part(Props, size, cfAt(x, y, z, facing or "negZ"), color or COLOR_PROP, material or Enum.Material.WoodPlanks, name or "Prop")
 end
 
--- Lobby: reception desk + planters
-box(Vector3.new(10, 3.2, 3), 10, FLOOR_Y + 1.6, -50, Color3.fromRGB(70, 60, 50), Enum.Material.Wood, "negZ", "ReceptionDesk") -- clear of the spawn pad footprint
+-- worn guide stripes down the halls (classic facility wayfinding)
+part(Props, Vector3.new(196, 0.12, 1.2), CFrame.new(0, FLOOR_Y + 0.06, -20), COLOR_HAZARD, Enum.Material.SmoothPlastic, "GuideStripe")
+part(Props, Vector3.new(1.2, 0.12, 86), CFrame.new(0, FLOOR_Y + 0.06, 34), COLOR_HAZARD, Enum.Material.SmoothPlastic, "GuideStripe")
+part(Props, Vector3.new(196, 0.12, 1.2), CFrame.new(0, FLOOR_Y + 0.06, 84), COLOR_HAZARD, Enum.Material.SmoothPlastic, "GuideStripe")
+
+-- Lobby: reception desk, rug, planters, company sign
+box(Vector3.new(10, 3.2, 3), 10, FLOOR_Y + 1.6, -50, Color3.fromRGB(70, 60, 50), Enum.Material.Wood, "negZ", "ReceptionDesk")
+part(Props, Vector3.new(12, 0.12, 8), CFrame.new(0, FLOOR_Y + 0.06, -44), Color3.fromRGB(45, 28, 30), Enum.Material.Fabric, "Rug")
 for _, pz in { { -14, -52 }, { -15, -33 } } do
 	local pot = part(Props, Vector3.new(1.6, 2.2, 2.2), CFrame.new(pz[1], FLOOR_Y + 0.8, pz[2]) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(90, 70, 60), Enum.Material.Concrete, "PlantPot")
 	pot.Shape = Enum.PartType.Cylinder
 	local leaves = part(Props, Vector3.new(2.6, 2.6, 2.6), CFrame.new(pz[1], FLOOR_Y + 3, pz[2]), Color3.fromRGB(30, 60, 35), Enum.Material.Grass, "PlantLeaves")
 	leaves.Shape = Enum.PartType.Ball
 end
+local lobbySign = part(Props, Vector3.new(9, 1.6, 0.3), CFrame.new(10, FLOOR_Y + 6.5, -59.2), Color3.fromRGB(25, 28, 34), Enum.Material.SmoothPlastic, "LobbySign")
+local lobbyGui = Instance.new("SurfaceGui")
+lobbyGui.Face = Enum.NormalId.Back -- unrotated: Back (+Z) faces into the lobby
+lobbyGui.CanvasSize = Vector2.new(450, 80)
+lobbyGui.Parent = lobbySign
+local lobbyText = Instance.new("TextLabel")
+lobbyText.Size = UDim2.fromScale(1, 1)
+lobbyText.BackgroundTransparency = 1
+lobbyText.Font = Enum.Font.GothamBold
+lobbyText.TextScaled = true
+lobbyText.Text = "NIGHT SHIFT FACILITIES"
+lobbyText.TextColor3 = Color3.fromRGB(150, 158, 170)
+lobbyText.Parent = lobbyGui
 
 -- Main Hall: vending machines + benches (cover to break sightlines)
 for _, vx in { -60, 45 } do
@@ -554,13 +617,17 @@ for _, vx in { -60, 45 } do
 	vText.Parent = vGui
 end
 box(Vector3.new(6, 1.6, 2), -20, FLOOR_Y + 0.8, -11.6, COLOR_METAL, Enum.Material.Metal, "negZ", "Bench")
-box(Vector3.new(6, 1.6, 2), 60, FLOOR_Y + 0.8, -11.6, COLOR_METAL, Enum.Material.Metal, "negZ", "Bench")
+box(Vector3.new(6, 1.6, 2), 66, FLOOR_Y + 0.8, -11.6, COLOR_METAL, Enum.Material.Metal, "negZ", "Bench")
 
--- Cafeteria: tables + serving counter
+-- Cafeteria: tables with stools + serving counter
 for _, tx in { -80, -60, -40 } do
 	for _, tz in { 8, 24 } do
 		box(Vector3.new(6, 0.4, 3.5), tx, FLOOR_Y + 2.3, tz, Color3.fromRGB(120, 110, 95), Enum.Material.Wood, "negZ", "TableTop")
 		box(Vector3.new(0.7, 2.1, 0.7), tx, FLOOR_Y + 1.05, tz, COLOR_METAL, Enum.Material.Metal, "negZ", "TableLeg")
+		for _, sx in { -4.2, 4.2 } do
+			local stool = part(Props, Vector3.new(1.3, 1.6, 1.6), CFrame.new(tx + sx, FLOOR_Y + 0.65, tz) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(120, 60, 50), Enum.Material.SmoothPlastic, "Stool")
+			stool.Shape = Enum.PartType.Cylinder
+		end
 	end
 end
 box(Vector3.new(4.4, 2.8, 18), -97.3, FLOOR_Y + 1.4, 12, Color3.fromRGB(150, 150, 155), Enum.Material.Metal, "negZ", "ServingCounter")
@@ -569,33 +636,44 @@ local puddle = part(Props, Vector3.new(0.12, 5, 5), CFrame.new(-54, FLOOR_Y + 0.
 puddle.Shape = Enum.PartType.Cylinder
 puddle.CanCollide = false
 
--- Boiler Room: tanks, furnace, pipes
+-- Boiler Room: tanks with valve wheels, furnace with a glowing grate, pipes
 for _, bx in { -30, -44, -69 } do
 	local tank = part(Props, Vector3.new(10, 8, 8), CFrame.new(bx, FLOOR_Y + 5, 66) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(96, 60, 48), Enum.Material.CorrodedMetal, "BoilerTank")
 	tank.Shape = Enum.PartType.Cylinder
+	local wheel = part(Props, Vector3.new(0.5, 1.6, 1.6), CFrame.new(bx, FLOOR_Y + 4.5, 61.7) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(140, 35, 30), Enum.Material.Metal, "ValveWheel")
+	wheel.Shape = Enum.PartType.Cylinder
 end
 box(Vector3.new(5, 7, 10), -96.5, FLOOR_Y + 3.5, 45, Color3.fromRGB(60, 50, 46), Enum.Material.CorrodedMetal, "posX", "Furnace")
+local grate = part(Props, Vector3.new(0.15, 2.2, 3), CFrame.new(-93.9, FLOOR_Y + 1.9, 45), Color3.fromRGB(255, 120, 30), Enum.Material.Neon, "FurnaceGrate")
+local grateLight = Instance.new("PointLight")
+grateLight.Color = Color3.fromRGB(255, 110, 20)
+grateLight.Range = 10
+grateLight.Brightness = 0.7
+grateLight.Shadows = true
+grateLight.Parent = grate
 local pipe = part(Props, Vector3.new(84, 1.4, 1.4), CFrame.new(-55, FLOOR_Y + 10, 76.6), Color3.fromRGB(110, 100, 90), Enum.Material.Metal, "Pipe")
 pipe.Shape = Enum.PartType.Cylinder
 local pipeDrop = part(Props, Vector3.new(11, 1.2, 1.2), CFrame.new(-14, FLOOR_Y + 5.5, 76.6) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(110, 100, 90), Enum.Material.Metal, "PipeDrop")
 pipeDrop.Shape = Enum.PartType.Cylinder
 
--- Storage: wall shelving, a freestanding aisle, crate clusters
+-- Storage: wall shelving, a freestanding aisle, crate clusters on pallets
 box(Vector3.new(3.5, 8, 20), 97.7, FLOOR_Y + 4, 48, COLOR_METAL, Enum.Material.Metal, "negZ", "WallShelf")
 box(Vector3.new(3.5, 8, 12), 97.7, FLOOR_Y + 4, 70, COLOR_METAL, Enum.Material.Metal, "negZ", "WallShelf")
 box(Vector3.new(3.5, 8, 20), 55, FLOOR_Y + 4, 47, COLOR_METAL, Enum.Material.Metal, "negZ", "AisleShelf")
+box(Vector3.new(3.4, 0.3, 3.4), 62, FLOOR_Y + 0.15, 64, Color3.fromRGB(80, 62, 45), Enum.Material.WoodPlanks, "negZ", "Pallet")
+box(Vector3.new(3.4, 0.3, 3.4), 70, FLOOR_Y + 0.15, 71, Color3.fromRGB(80, 62, 45), Enum.Material.WoodPlanks, "negZ", "Pallet")
 local CRATES = { { 62, 64 }, { 67, 61 }, { 64, 69 }, { 72, 66 }, { 70, 71 }, { 62, 64, 2 } } -- third value = stacked layer
 for _, c in CRATES do
-	local y = FLOOR_Y + 1.3 + (c[3] and 2.6 or 0)
+	local y = FLOOR_Y + 1.6 + (c[3] and 2.6 or 0)
 	box(Vector3.new(2.6, 2.6, 2.6), c[1], y, c[2], Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "negZ", "Crate")
 end
 
--- Offices: desk pods with dividers + server rack + filing cabinets
+-- Offices: desk pods with dividers + glowing monitors + server rack + cabinets
 local DESKS = { { 30, 8 }, { 55, 8 }, { 80, 8 }, { 30, 22 }, { 80, 22 } }
 for _, d in DESKS do
 	box(Vector3.new(5, 0.35, 2.2), d[1], FLOOR_Y + 2.3, d[2], Color3.fromRGB(110, 105, 95), Enum.Material.Wood, "negZ", "Desk")
 	box(Vector3.new(0.6, 2.1, 0.6), d[1], FLOOR_Y + 1.05, d[2], COLOR_METAL, Enum.Material.Metal, "negZ", "DeskLeg")
-	box(Vector3.new(1.8, 1.2, 0.5), d[1], FLOOR_Y + 3.2, d[2], Color3.fromRGB(25, 28, 32), Enum.Material.Glass, "negZ", "Monitor")
+	box(Vector3.new(1.8, 1.2, 0.5), d[1], FLOOR_Y + 3.2, d[2], Color3.fromRGB(38, 48, 72), Enum.Material.Neon, "negZ", "Monitor") -- dim standby glow
 end
 box(Vector3.new(0.4, 4.5, 7), 42.5, FLOOR_Y + 2.25, 8, Color3.fromRGB(75, 80, 88), Enum.Material.Fabric, "negZ", "Divider")
 box(Vector3.new(0.4, 4.5, 7), 67.5, FLOOR_Y + 2.25, 8, Color3.fromRGB(75, 80, 88), Enum.Material.Fabric, "negZ", "Divider")
@@ -605,12 +683,13 @@ box(Vector3.new(3.5, 5, 10), 97.7, FLOOR_Y + 2.5, 10, COLOR_METAL, Enum.Material
 -- Back Corridor: overhead pipe + clutter
 local backPipe = part(Props, Vector3.new(190, 1.4, 1.4), CFrame.new(0, FLOOR_Y + 10.3, 88.6), Color3.fromRGB(110, 100, 90), Enum.Material.Metal, "Pipe")
 backPipe.Shape = Enum.PartType.Cylinder
-box(Vector3.new(2.6, 2.6, 2.6), 85, FLOOR_Y + 1.3, 86.5, Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "negZ", "Crate")
-box(Vector3.new(2.6, 2.6, 2.6), 88, FLOOR_Y + 1.3, 83, Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "negZ", "Crate")
+box(Vector3.new(2.6, 2.6, 2.6), 88, FLOOR_Y + 1.3, 86.5, Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "negZ", "Crate")
+box(Vector3.new(2.6, 2.6, 2.6), 91, FLOOR_Y + 1.3, 83, Color3.fromRGB(105, 85, 60), Enum.Material.WoodPlanks, "negZ", "Crate")
 
--- Breaker Room: the two non-task breaker boxes flanking the task panel
+-- Breaker Room: flanking breaker boxes + hazard pad in front of the panel
 box(Vector3.new(4, 5, 0.6), -34, FLOOR_Y + 4.7, 113.2, Color3.fromRGB(70, 74, 80), Enum.Material.Metal, "negZ", "BreakerBox")
 box(Vector3.new(4, 5, 0.6), -16, FLOOR_Y + 4.7, 113.2, Color3.fromRGB(70, 74, 80), Enum.Material.Metal, "negZ", "BreakerBox")
+part(Props, Vector3.new(8, 0.12, 3), CFrame.new(-25, FLOOR_Y + 0.06, 110.8), COLOR_HAZARD, Enum.Material.SmoothPlastic, "HazardPad")
 
 -- ========================= LIGHTING & ATMOSPHERE ===========================
 -- (Lighting.Technology can't be set at runtime — the Rojo project/BuildGuide
@@ -620,12 +699,12 @@ local function setupLighting()
 	pcall(function()
 		Lighting.ClockTime = 0
 		Lighting.Brightness = 1
-		Lighting.Ambient = Color3.fromRGB(16, 16, 22)
+		Lighting.Ambient = Color3.fromRGB(14, 14, 20)
 		Lighting.OutdoorAmbient = Color3.fromRGB(4, 4, 8)
 		Lighting.GlobalShadows = true
 		Lighting.FogColor = Color3.fromRGB(6, 6, 10)
 		Lighting.FogEnd = 160
-		Lighting.ExposureCompensation = 0.15
+		Lighting.ExposureCompensation = 0.05
 	end)
 	if not Lighting:FindFirstChildOfClass("Atmosphere") then
 		local atmosphere = Instance.new("Atmosphere")

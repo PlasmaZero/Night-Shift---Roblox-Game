@@ -8,8 +8,8 @@ A survival horror game where you complete janitor tasks during 5 escalating nigh
 
 1. Round starts → players spawn in the facility lobby, lights on (**PREP**, 8s)
 2. Night begins → `2 + night` random task stations glow red across the facility (**TASKS**)
-3. Entity patrols the waypoint loop. **It freezes when any player looks at it. It moves when nobody is looking.** Completing a task makes noise — it comes to investigate that station.
-4. Complete all tasks → **the power dies facility-wide** → make it back to the exit elevator under red emergency light (**ESCAPE**; the entity gets +1 speed)
+3. Entity patrols the waypoint loop. **It freezes when any player looks at it. It moves when nobody is looking.** It chases players it *sees* (or hears sprinting), and completing a task makes noise it comes to investigate.
+4. Complete all tasks → **the power dies facility-wide** → find the hidden service elevator off the far end of the back corridor, under red emergency light (**ESCAPE**; the entity gets +1 speed)
 5. Each night: more tasks, faster entity, more random blackouts
 6. Death → jumpscare → respawn after 8s; if **everyone** is dead at once the night restarts (**FAILED**)
 7. Beat Night 5 → win screen (**WON**) → loops back to night 1
@@ -29,34 +29,34 @@ Target session: 15–25 min full run. Rounds are individually short so death doe
 One level, ~200×185 studs, ten connected areas. +Z is "north".
 
 ```
-         X=-100          X=-40 X=-10 X=10                X=100
-  Z=114                  ┌────────┐
-                         │BREAKER │        (task: breakers)
-  Z=90   ┌───────────────┴───D────┴──────────────────────┐
-         │                BACK CORRIDOR                   │
-  Z=78   ├──────D─────────────┬═══┬─────────D─────────────┤
-         │                    │ C │                        │
-         │    BOILER ROOM    D│ O │D       STORAGE         │
-         │  (valves/furnace)  │ R │   (crates/manifest)    │
-  Z=35   ├────D───────────────┤ R ├──────────────────D────┤
-         │                    │ I │                        │
-         │    CAFETERIA      D│ D │D       OFFICES         │
-         │  (mop/counter)     │ O │   (server/reports)     │
-  Z=-10  ├───────D────────────┴═══┴────D──────────────────┤
-         │                 MAIN HALL     (task: fire panel)│
-  Z=-30  └───────────────┬────D────┬───────────────────────┘
+         X=-100          X=-40 X=-10 X=10      X=60  X=80  X=100
+  Z=114                  ┌────────┐              ┌────────┐
+                         │BREAKER │              │SERVICE │  <- hidden exit
+                         │ (task) │              │ELEVATOR│
+  Z=90   ┌───────────────┴───D────┴──────────────┴───D────┴──┐
+         │                BACK CORRIDOR                       │
+  Z=78   ├──────D─────────────┬═══┬─────────D─────────────────┤
+         │                    │ C │                           │
+         │    BOILER ROOM    D│ O │D       STORAGE            │
+         │  (valves/furnace)  │ R │   (crates/manifest)       │
+  Z=35   ├────D───────────────┤ R ├──────────────────D────────┤
+         │                    │ I │                           │
+         │    CAFETERIA      D│ D │D       OFFICES            │
+         │  (mop/counter)     │ O │   (server/reports)        │
+  Z=-10  ├───────D────────────┴═══┴────D─────────────────────┤
+         │                 MAIN HALL     (task: fire panel)   │
+  Z=-30  └───────────────┬────D────┬──────────────────────────┘
                          │  LOBBY  │      (spawn)
-  Z=-60                  └───╥───╥─┘
-                             │ELEV│      (exit zone)
-  Z=-70                      └────┘
+  Z=-60                  └─────────┘
 ```
 
 Design intent:
 
 - **Main Hall + Central Corridor** — the two long sightlines. The freeze mechanic needs places where you can hold it in view while you back away.
 - **Four task rooms** (Cafeteria, Boiler, Offices, Storage) each connect to BOTH the corridor and another route, so you are never cornered with one exit.
-- **Breaker Room** — the risk room: farthest from the elevator, one door.
-- **Lobby/Elevator** — round start and end. The elevator light flips red → green when the escape opens.
+- **Breaker Room** — the risk room: far northwest corner, one door.
+- **Service Elevator** — the HIDDEN exit, tucked behind the far end of the back corridor (opposite corner from the lobby). Its status light leaks a red — then green — glow into the dark corridor; that glow is the breadcrumb. Every escape is a full run across the map.
+- **Doorways are 8 studs wide** (corridor mouths 12) with flush trim — the entity's pathfinding agent needs that clearance, so keep any doors you add at least 7 wide.
 
 ### Task stations (10 built; each night activates 2 + night at random)
 
@@ -90,7 +90,7 @@ Design intent:
 
 Main hall center → west → cafeteria (2) → boiler (2) → back corridor west → **breaker room** → back corridor east → storage (2) → offices (2) → main hall east → central corridor (3). Exact coordinates in `WAYPOINTS` in MapBuilder. The entity spawns/resets in the Breaker Room (-25, 102) — the far end of the map from the lobby.
 
-Atmosphere (all set up by the project file + MapBuilder): `Lighting.Technology = Future`, midnight ClockTime, dark Ambient, Atmosphere fog (Density 0.35), base desaturation, ~50 dim warm ceiling fixtures (30% flicker), 15 red emergency lights that only ignite during blackouts.
+Atmosphere (all set up by the project file + MapBuilder): `Lighting.Technology = Future`, midnight ClockTime, dark Ambient, Atmosphere fog (Density 0.35), base desaturation, ~50 dim cold ceiling fixtures (30% flicker), 15 shadow-casting red emergency lights that only ignite during blackouts. Walls are two-tone (dark painted band + concrete), halls carry worn hazard guide stripes, and rooms are dressed (stools, valve wheels, a glowing furnace grate, standby-lit monitors, pallets, rug + signage). Task prompts and their red glow require line of sight — nothing shows through walls.
 
 ## 4. Systems (all scripted in `src/`)
 
@@ -120,15 +120,17 @@ Atmosphere (all set up by the project file + MapBuilder): `Lighting.Technology =
 
 ## 6. The Entity AI (the heart of the game)
 
-States: **Patrol → Investigate → Hunt → Frozen → Attack**
+States: **Patrol → Investigate → Chase → Frozen → Attack**
 
 - **Patrol:** walks the ordered waypoint loop through every room
+- **Sight:** it chases players it can actually SEE — within `40 + night*10` studs, inside its ~190° field of view, with clear line of sight from its head. Hidden (locker) players are invisible to it.
+- **Hearing:** a sprinting player within ~26 studs is detected even through walls. Walking is silent — that's the sprint trade-off.
+- **Memory:** after losing sight it searches your last seen position for ~6s before giving up.
 - **Investigate:** `_G.EntityNoise(pos)` lures it — task completions call this, so finishing a task means *it is coming to that room*. Move or hide.
-- **Detection:** nearest un-hidden living player within `40 + night*10` studs → Hunt
 - **Frozen:** checked server-side at 10Hz from every living player's head direction + raycast line of sight (exploit-proof, no client trust). Seen = WalkSpeed 0, instantly.
-- **Hunt:** pathfinds in short bursts (re-pathing constantly) so it tracks moving players
+- **Chase:** pathfinds in short bursts (re-pathing constantly) so it tracks moving players
 - **Attack:** within 4.5 studs → jumpscare → kill → it relocates to the waypoint farthest from the survivors instead of camping the corpse
-- Stuck for 4s → auto-nudge to the nearest waypoint, so a pathing failure never bricks a round
+- **Patrol reliability:** slim pathfinding agent (radius 2) sized for the 8-stud doors, a direct-walk fallback when no path computes, and a teleport recovery after 3 straight failures — it can never end up parked in a corner
 
 ### Speed tuning (the contract that makes chases fair)
 

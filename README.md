@@ -8,8 +8,8 @@ A Roblox survival horror game: complete janitor tasks during 5 escalating nights
 
 1. Round starts → players spawn in the facility lobby (PREP)
 2. Night begins → 2 + night random task stations light up red across the facility (TASKS)
-3. The entity patrols. **It freezes while any player looks at it. It moves when nobody does.** Completing a task makes noise it comes to investigate.
-4. Finish every task → **the power dies** → sprint back to the exit elevator in emergency-red darkness (ESCAPE)
+3. The entity patrols. **It freezes while any player looks at it. It moves when nobody does.** It chases what it *sees* — and it hears sprinting through walls. Completing a task makes noise it comes to investigate.
+4. Finish every task → **the power dies** → find the hidden service elevator off the far end of the back corridor, guided by its green glow (ESCAPE)
 5. Each night: more tasks, a faster entity, more blackouts
 6. Death → jumpscare → respawn (if everyone is down at once, the night restarts)
 7. Beat Night 5 → survive screen → the shift loops
@@ -32,6 +32,8 @@ A Roblox survival horror game: complete janitor tasks during 5 escalating nights
 | Player sprinting | 24 (+50%) |
 
 The entity is always faster than a walking player and always slower than a sprinting one — but a full stamina bar only lasts ~5 seconds, regens ~7, and hitting zero winds you until it recovers to 25. Sprint too early and it runs you down; that's the game.
+
+It only chases players it can actually **see** (range + field of view + line of sight), remembers your last seen position for a few seconds after you break contact — and **sprinting is loud**: within ~26 studs it hears you through walls. Walk when it's near.
 
 Hiding in a locker removes you from its targeting — and the lockers are hollow with a vent slit, so in first person you genuinely watch it stalk past. It won't let you climb in if it's within 9 studs, though. It already saw you.
 
