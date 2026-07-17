@@ -30,7 +30,7 @@ end
 local function setupLocker(part)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "Hide"
-	prompt.ObjectText = "Locker"
+	prompt.ObjectText = "Maintenance Pod"
 	prompt.HoldDuration = 0.5
 	prompt.RequiresLineOfSight = false -- the locker shell would block it
 	prompt.MaxActivationDistance = 7

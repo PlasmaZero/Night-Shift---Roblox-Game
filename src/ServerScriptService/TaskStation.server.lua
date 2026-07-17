@@ -16,7 +16,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 
-local COLOR_IDLE = Color3.fromRGB(70, 74, 80)
+local COLOR_IDLE = Color3.fromRGB(20, 26, 36) -- unpowered terminal screen
 local COLOR_ACTIVE = Color3.fromRGB(255, 70, 60)
 local COLOR_DONE = Color3.fromRGB(60, 200, 90)
 
@@ -38,13 +38,13 @@ local function setStationState(part, entry, stateName)
 		task.delay(4, function()
 			if not entry.active then
 				entry.light.Enabled = false
-				part.Material = Enum.Material.Metal
+				part.Material = Enum.Material.Glass -- screen powers back down
 			end
 		end)
-	else -- idle
+	else -- idle: a dark, unpowered screen
 		entry.active = false
 		part.Color = COLOR_IDLE
-		part.Material = Enum.Material.Metal
+		part.Material = Enum.Material.Glass
 		entry.light.Enabled = false
 		entry.light.Color = COLOR_ACTIVE
 		entry.prompt.Enabled = false
