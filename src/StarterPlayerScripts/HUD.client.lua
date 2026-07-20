@@ -153,7 +153,7 @@ local hint = mk("TextLabel", {
 	TextScaled = true,
 	TextColor3 = Color3.fromRGB(170, 170, 175),
 	TextStrokeTransparency = 0.6,
-	Text = "SHIFT — sprint      F — flashlight      E (hold) — terminals & pods",
+	Text = "SHIFT — sprint      F — flashlight      E — terminals & pods      E / CLICK — lock skill checks",
 }, gui)
 task.delay(14, function()
 	for i = 1, 20 do
@@ -178,7 +178,7 @@ NightChanged.OnClientEvent:Connect(function(night, tasksLeft, phase)
 	elseif phase == "TASKS" then
 		banner.TextColor3 = COLOR_RED
 		banner.Text = ("%s  —  TASKS LEFT: %d"):format(nightLabel, tasksLeft)
-		objective.Text = "Hold E at the red terminals. Looking at the SENTINEL freezes it."
+		objective.Text = "Calibrate the red terminals — a missed check calls IT. Eyes on the SENTINEL freeze it."
 	elseif phase == "ESCAPE" then
 		banner.TextColor3 = COLOR_GREEN
 		banner.Text = "GET TO THE ELEVATOR"

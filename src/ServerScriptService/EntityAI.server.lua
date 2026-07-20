@@ -1,29 +1,36 @@
 --[[
 	EntityAI (Script -> ServerScriptService)
 	Freeze-when-observed hunter with pathfinding — drives the SENTINEL rig.
-	States: Patrol -> Investigate -> Hunt -> Frozen -> Attack.
+	States: Patrol -> Investigate -> Search -> Hunt -> Frozen -> Attack.
 
 	The rig broadcasts its state visually: EntityAI recolors the Visor/Core
 	parts and the head glow (and mirrors the state as an attribute on the
 	Entity model for other scripts):
-	  cyan  = patrolling      amber = investigating a noise
-	  red   = HUNTING you     white = frozen (someone is looking at it)
+	  cyan   = patrolling       amber = investigating a noise
+	  violet = SEARCHING where it lost you — it hasn't given up
+	  red    = HUNTING you      white = frozen (someone is looking at it)
+
+	When it first locks onto a player it fires Remotes/EntityAlert at them
+	(EntitySense.client.lua plays the TARGET LOCK sting). When it loses its
+	prey it prowls the last-known position for a while before resuming patrol.
 
 	SPEED TUNING (matches SprintService.server.lua):
 	  Player walk 16, player sprint 24 (+50%).
 	  Entity speed by night: 19,20,21,22,23 — ALWAYS faster than a walking
 	  player and ALWAYS slower than a sprinting one, so escapes cost stamina.
 	  During the ESCAPE phase (all tasks done) it gains +1, capped at 23.5.
+	  A tripped terminal alarm adds a +1.5 surge for a few seconds (capped).
 
 	Requires (all created by MapBuilder.server.lua):
 	  workspace/Entity      - humanoid rig with Head + HumanoidRootPart
 	  workspace/Waypoints   - folder of patrol point Parts (ordered loop)
 	  workspace/EntitySpawn - reset location
-	  ReplicatedStorage/Remotes/Jumpscare (RemoteEvent)
+	  ReplicatedStorage/Remotes/Jumpscare + EntityAlert (RemoteEvents)
 
 	Observation is checked fully server-side from character head direction,
 	so it is exploit-proof. Exposes for the other scripts:
 	  _G.EntityNoise(position) - lure the entity to a point (task completions call this)
+	  _G.EntityAlarm(position) - loud alarm: longer memory + a speed surge (skill-check faults)
 	  _G.EntityReset()         - teleport back to spawn (GameManager, on night start)
 ]]
 
@@ -31,6 +38,7 @@ local Players = game:GetService("Players")
 local PathfindingService = game:GetService("PathfindingService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local JumpscareRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Jumpscare")
+local AlertRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("EntityAlert")
 
 local entity = workspace:WaitForChild("Entity")
 local humanoid = entity:WaitForChild("Humanoid")
@@ -49,10 +57,19 @@ local ATTACK_RANGE = 4.5
 local OBSERVE_DISTANCE = 120
 local FOV_DOT = 0.35 -- how directly a player must face the entity to freeze it
 local NOISE_MEMORY = 12 -- seconds it investigates a noise
+local ALARM_MEMORY = 20 -- a tripped terminal alarm is remembered longer
+local ALARM_SURGE = 8 -- seconds of bonus speed after an alarm
+local SEARCH_TIME = 9 -- seconds it prowls the spot where it lost its prey
+local SEARCH_RADIUS = 14 -- how far the prowl wanders from that spot
 
 local frozen = false
 local noisePos = nil
 local noiseUntil = 0
+local alarmUntil = 0
+local lastSeenPos = nil -- where it last had eyes on a player (search anchor)
+local searchUntil = 0
+local huntedPlayer = nil -- who currently has target lock (for the alert sting)
+local patrolIndex = 1 -- shared with the stuck guard so recovery keeps the loop going
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -65,6 +82,7 @@ rayParams.FilterType = Enum.RaycastFilterType.Exclude
 local STATE_COLORS = {
 	patrol = Color3.fromRGB(90, 220, 255),
 	investigate = Color3.fromRGB(255, 170, 50),
+	search = Color3.fromRGB(190, 60, 255), -- violet prowl: it knows you're near
 	hunt = Color3.fromRGB(255, 40, 30),
 	frozen = Color3.fromRGB(240, 245, 255),
 }
@@ -91,6 +109,7 @@ local function setEntityState(name)
 		end
 		if headGlow then
 			headGlow.Color = color
+			headGlow.Brightness = name == "hunt" and 1.8 or 0.8 -- the red glare floods the room
 		end
 	end
 end
@@ -104,6 +123,9 @@ local function currentSpeed()
 	local speed = math.clamp(18 + night, WALK_SPEED + 3, SPRINT_SPEED - 1) -- 19..23
 	if gameState().Phase == "ESCAPE" then
 		speed = math.min(speed + 1, SPRINT_SPEED - 0.5) -- finale pressure, still outrunnable
+	end
+	if os.clock() < alarmUntil then
+		speed = math.min(speed + 1.5, SPRINT_SPEED - 0.5) -- alarm surge, same hard cap
 	end
 	return speed
 end
@@ -191,7 +213,7 @@ end
 -- the brain re-evaluates (moving targets, new noises) frequently.
 local function moveToward(targetPos, maxSteps)
 	local path = PathfindingService:CreatePath({
-		AgentRadius = 2.5,
+		AgentRadius = 2, -- 2.5 couldn't squeeze the navmesh through the door jambs
 		AgentHeight = 6,
 		AgentCanJump = false,
 	})
@@ -199,7 +221,9 @@ local function moveToward(targetPos, maxSteps)
 		path:ComputeAsync(root.Position, targetPos)
 	end)
 	if not ok or path.Status ~= Enum.PathStatus.Success then
-		return false
+		-- navmesh failure must never root it in place: walk straight at the
+		-- target instead (the stuck guard frees it if a wall stops this)
+		return walkTo(targetPos, 3)
 	end
 	local steps = 0
 	for i, wp in path:GetWaypoints() do
@@ -248,6 +272,9 @@ local function tryAttack()
 			task.wait(0.5) -- let the jumpscare land before the kill
 			hum.Health = 0
 			task.wait(1)
+			lastSeenPos = nil -- don't search back toward the corpse after relocating
+			searchUntil = 0
+			huntedPlayer = nil
 			relocateFarFromPlayers() -- give the others breathing room, don't camp the corpse
 			return true
 		end
@@ -263,29 +290,37 @@ function _G.EntityNoise(position)
 	end
 end
 
+-- A blown skill check trips the terminal's fault klaxon: remembered longer
+-- than a noise, and it closes in with an angry speed surge.
+function _G.EntityAlarm(position)
+	if typeof(position) == "Vector3" then
+		noisePos = position
+		noiseUntil = os.clock() + ALARM_MEMORY
+		alarmUntil = os.clock() + ALARM_SURGE
+	end
+end
+
 function _G.EntityReset()
 	entity:PivotTo(entitySpawn.CFrame + Vector3.new(0, 2, 0))
 	noisePos = nil
+	lastSeenPos = nil
+	searchUntil = 0
+	alarmUntil = 0
+	huntedPlayer = nil
 	humanoid:MoveTo(root.Position)
 end
 
--- Stuck guard: if it barely moves for a while (and isn't frozen), nudge it to
--- the nearest waypoint so a pathing failure never bricks the round.
+-- Stuck guard: if it barely moves for a while (and isn't frozen), advance it
+-- along the patrol loop. Snapping to the NEAREST waypoint would put it right
+-- back in the room it is stuck in — moving to the NEXT one guarantees it
+-- keeps circulating through the facility even if pathfinding breaks entirely.
 task.spawn(function()
 	local lastPos = root.Position
 	while true do
 		task.wait(4)
-		if not frozen and (root.Position - lastPos).Magnitude < 1.5 then
-			local nearest, nearestDist = nil, math.huge
-			for _, wp in waypoints do
-				local d = (wp.Position - root.Position).Magnitude
-				if d < nearestDist then
-					nearest, nearestDist = wp, d
-				end
-			end
-			if nearest and nearestDist > 3 then
-				entity:PivotTo(nearest.CFrame + Vector3.new(0, 3, 0))
-			end
+		if not frozen and (root.Position - lastPos).Magnitude < 1.5 and #waypoints > 0 then
+			patrolIndex = (patrolIndex % #waypoints) + 1
+			entity:PivotTo(waypoints[patrolIndex].CFrame + Vector3.new(0, 3, 0))
 		end
 		lastPos = root.Position
 	end
@@ -293,7 +328,7 @@ end)
 
 -- Main brain loop
 task.spawn(function()
-	local patrolIndex = math.random(math.max(1, #waypoints))
+	patrolIndex = math.random(math.max(1, #waypoints))
 	while true do
 		task.wait(0.15)
 
@@ -304,17 +339,33 @@ task.spawn(function()
 		local target = nearestTarget()
 		if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
 			-- HUNT: chase in short path bursts so it tracks a moving player
+			if huntedPlayer ~= target then
+				huntedPlayer = target
+				AlertRemote:FireClient(target) -- target lock: the sting that says RUN
+			end
 			setEntityState("hunt")
-			moveToward(target.Character.HumanoidRootPart.Position, 3)
+			lastSeenPos = target.Character.HumanoidRootPart.Position
+			searchUntil = os.clock() + SEARCH_TIME
+			moveToward(lastSeenPos, 3)
 			tryAttack()
 		elseif noisePos and os.clock() < noiseUntil then
-			-- INVESTIGATE: something made noise (a finished task terminal)
+			-- INVESTIGATE: something made noise (a task terminal, a fault alarm)
+			huntedPlayer = nil
 			setEntityState("investigate")
 			if moveToward(noisePos, 6) and (root.Position - noisePos).Magnitude < 6 then
 				noisePos = nil -- arrived, found nothing
 			end
+		elseif lastSeenPos and os.clock() < searchUntil then
+			-- SEARCH: it lost you, but it doesn't give up — it prowls the spot,
+			-- so breaking line of sight is not the same as being safe
+			huntedPlayer = nil
+			setEntityState("search")
+			local offset = Vector3.new(math.random(-SEARCH_RADIUS, SEARCH_RADIUS), 0, math.random(-SEARCH_RADIUS, SEARCH_RADIUS))
+			moveToward(lastSeenPos + offset, 4)
 		else
 			-- PATROL: walk the waypoint loop
+			huntedPlayer = nil
+			lastSeenPos = nil
 			setEntityState("patrol")
 			if #waypoints > 0 then
 				patrolIndex = (patrolIndex % #waypoints) + 1
