@@ -8,12 +8,13 @@ A Roblox survival horror game: you are the night-shift technician crew of the **
 
 1. Round starts → the crew spawns in the atrium checkpoint (PREP)
 2. Night begins → 2 + night random task terminals light up red across the facility (TASKS)
-3. The SENTINEL patrols. **It freezes while any player looks at it. It moves when nobody does.** Completing a task makes noise it comes to investigate.
-4. Finish every task → **the power dies** → sprint back to the exit elevator in emergency-red darkness (ESCAPE)
-5. Each night: more tasks, a faster SENTINEL, more blackouts
-6. Death → jumpscare → respawn (if everyone is down at once, the night restarts)
-7. Beat Night 5 → survive screen → **the doors don't open: OVERTIME** — endless nights 6, 7, 8... until the facility claims everyone, then a new shift starts
-8. Your best night, escapes, and tasks persist between sessions (leaderstats + the **LONGEST SHIFTS** board in the lobby)
+3. Each terminal is a **calibration sequence**: 3–5 server-timed skill checks — a needle sweeps the gauge and you lock it inside the zone. **Miss one and the terminal faults**: a klaxon blares, you lose a locked stage, and the SENTINEL surges toward the alarm.
+4. The SENTINEL patrols. **It freezes while any player looks at it. It moves when nobody does.** It kills the lights around itself, and completing a task makes noise it comes to investigate.
+5. Finish every task → **the power dies** → sprint back to the exit elevator in emergency-red darkness (ESCAPE)
+6. Each night: more tasks, a faster SENTINEL, faster sweeps and thinner lock zones, more blackouts
+7. Death → jumpscare → respawn (if everyone is down at once, the night restarts)
+8. Beat Night 5 → survive screen → **the doors don't open: OVERTIME** — endless nights 6, 7, 8... until the facility claims everyone, then a new shift starts
+9. Your best night, escapes, and tasks persist between sessions (leaderstats + the **LONGEST SHIFTS** board in the lobby)
 
 ## Controls
 
@@ -22,7 +23,8 @@ A Roblox survival horror game: you are the night-shift technician crew of the **
 | WASD | Move |
 | **Shift** (hold) / RUN button | Sprint (drains the stamina bar) |
 | **F** / LIGHT button | Flashlight (battery drains on, recharges off) |
-| **E** (hold) | Run task terminals, enter/exit maintenance pods |
+| **E** | Start terminal calibrations, enter/exit maintenance pods |
+| **E** / Click / Tap | Lock the needle during a skill check |
 
 ## The chase math (why running feels fair)
 
@@ -43,11 +45,12 @@ The machine broadcasts its state through its visor, chest core, and glow — lea
 | Color | State |
 |---|---|
 | Cyan | Patrolling its loop. Stay off its route. |
-| Amber | Investigating a noise — probably the task you just finished. Leave. |
+| Amber | Investigating a noise — a finished task, or a fault klaxon (it surges faster to those). |
+| Violet | **Searching.** It lost you and it is prowling where you were. Breaking line of sight is not safety. |
 | **Red** | **HUNTING you. Sprint or hide.** |
 | White | Frozen — someone's eyes are on it. It moves the moment they blink. |
 
-The red beacon on its antenna blinks on a slow pulse — often the first thing you spot across a dark room.
+The red beacon on its antenna blinks on a slow pulse — often the first thing you spot across a dark room. It also **kills the ceiling lights around itself**: when the room dies around you, it's already there. The moment it locks onto you, your suit HUD takes a TARGET LOCK hit — a red sting and a deep machine tone — and at close range the HUD blinks out in static dropouts.
 
 ## The crew
 
@@ -66,7 +69,7 @@ src/
     PlayerSuit.server.lua                 Night-shift tech suits + accent colors + holo name tags
     SprintService.server.lua              Server-authoritative sprint + stamina
     FlashlightServer.server.lua           Replicates your beam to other players
-    TaskStation.server.lua                Per-night random terminal activation (tag: TaskStation)
+    TaskStation.server.lua                Skill-check calibration sequences, server-timed (tag: TaskStation)
     HidingSpot.server.lua                 Enter/exit maintenance pods (tag: HidingSpot)
     NightEvents.server.lua                Random blackouts + the escape-phase power cut
     LightFlicker.server.lua               Flickering lights (tag: FlickerLight)
@@ -76,7 +79,8 @@ src/
     Sprint.client.lua                     Shift/mobile sprint intent
     Flashlight.client.lua                 First-person beam with sway + battery
     HUD.client.lua                        Banner, objective, stamina/battery bars, win/fail screens
-    EntitySense.client.lua                Proximity heartbeat vignette + desaturation
+    SkillCheck.client.lua                 Calibration needle/zone UI (input + rendering only)
+    EntitySense.client.lua                Proximity heartbeat vignette, hunt tint, static dropouts, TARGET LOCK sting
     Jumpscare.client.lua                  Asset-free SENTINEL visor jumpscare on death
 ```
 
@@ -90,7 +94,7 @@ src/
 
 ### Option B — manual copy/paste
 
-1. Create `ReplicatedStorage/Remotes` with RemoteEvents named `TaskUpdate`, `Jumpscare`, `NightChanged`, `FlashlightToggle`, `SprintRequest`
+1. Create `ReplicatedStorage/Remotes` with RemoteEvents named `TaskUpdate`, `Jumpscare`, `EntityAlert`, `NightChanged`, `FlashlightToggle`, `SprintRequest`
 2. Copy each `src/ServerScriptService/*.server.lua` into a **Script** in ServerScriptService
 3. Copy each `src/StarterPlayerScripts/*.client.lua` into a **LocalScript** in StarterPlayer/StarterPlayerScripts
 4. Set `StarterPlayer.CameraMode = LockFirstPerson` and `Lighting.Technology = Future` in Properties
@@ -104,7 +108,7 @@ src/
 
 ## Editing the map
 
-Everything is data-driven at the top sections of `MapBuilder.server.lua`: `ROOMS`, `wall(...)` calls, `STATIONS` (task name/position/hold time), `LOCKERS`, `WAYPOINTS`, `EMERGENCY_LIGHTS`, and the props section. Move an entry, press Play, and the facility rebuilds. The full floor plan and placement legend are in **[docs/BuildGuide.md](docs/BuildGuide.md)**.
+Everything is data-driven at the top sections of `MapBuilder.server.lua`: `ROOMS`, `wall(...)` calls, `STATIONS` (task name/position/skill-check count), `LOCKERS`, `WAYPOINTS`, `EMERGENCY_LIGHTS`, and the props section. Move an entry, press Play, and the facility rebuilds. The full floor plan and placement legend are in **[docs/BuildGuide.md](docs/BuildGuide.md)**.
 
 ## Overtime, stats & the leaderboard
 

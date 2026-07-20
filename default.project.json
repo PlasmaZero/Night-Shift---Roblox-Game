@@ -8,6 +8,7 @@
         "$className": "Folder",
         "TaskUpdate": { "$className": "RemoteEvent" },
         "Jumpscare": { "$className": "RemoteEvent" },
+        "EntityAlert": { "$className": "RemoteEvent" },
         "NightChanged": { "$className": "RemoteEvent" },
         "FlashlightToggle": { "$className": "RemoteEvent" },
         "SprintRequest": { "$className": "RemoteEvent" }

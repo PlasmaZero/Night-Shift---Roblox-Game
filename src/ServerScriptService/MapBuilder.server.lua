@@ -50,7 +50,10 @@ local FLOOR_Y = 1 -- top surface of the floor (raised so a template Baseplate ne
 local WALL_H = 12 -- walls run FLOOR_Y .. FLOOR_Y + WALL_H
 local WALL_T = 1 -- wall thickness
 local DOOR_H = 9 -- door opening height
-local DOOR_W = 6 -- standard door width (corridor mouths use 10)
+-- Standard door width (corridor mouths use 10). Keep this >= 8: the trim jambs
+-- eat ~0.6 studs and the SENTINEL pathfinds with AgentRadius 2 — at 6 the
+-- navmesh can't fit a path through and it gets trapped in whatever room it's in.
+local DOOR_W = 8
 
 local COLOR_WALL = Color3.fromRGB(78, 84, 96)
 local COLOR_WALL_TRIM = Color3.fromRGB(38, 44, 56)
@@ -355,7 +358,8 @@ end
 -- ============================ TASK TERMINALS ===============================
 -- style "console" = angled floor kiosk, style "panel" = wall-mounted display.
 -- The SCREEN is the tagged part: TaskStation.server.lua turns it into a
--- hold-to-complete task and drives its idle/active/done glow.
+-- multi-stage skill-check terminal (checks = how many) and drives its
+-- idle/active/working/done glow.
 
 local function screenLabel(screen, text)
 	local gui = Instance.new("SurfaceGui")
@@ -404,21 +408,21 @@ local function buildStation(def)
 	end
 	screenLabel(screen, def.name)
 	screen:SetAttribute("TaskName", def.name)
-	screen:SetAttribute("HoldTime", def.hold or 4)
+	screen:SetAttribute("Checks", def.checks or 3)
 	CollectionService:AddTag(screen, "TaskStation")
 end
 
 local STATIONS = {
-	{ name = "Reroute Main Power", x = -25, z = 113.2, facing = "negZ", style = "panel", hold = 6 }, -- Power Nexus, north wall
-	{ name = "Contain the Leak", x = -54, z = 16, facing = "negZ", style = "console", hold = 4 }, -- Bio Lab, mid floor by the leak
-	{ name = "Seal the Specimen Vault", x = -94, z = 18, facing = "posX", style = "console", hold = 4 }, -- Bio Lab, by cold storage
-	{ name = "Purge the Coolant Loop", x = -44, z = 60, facing = "negZ", style = "console", hold = 5 }, -- Reactor Core, front of tank
-	{ name = "Restart the Reactor", x = -93.6, z = 45, facing = "posX", style = "panel", hold = 5 }, -- Reactor Core, west wall housing
-	{ name = "Swap the Drive Arrays", x = 66, z = 56, facing = "negZ", style = "console", hold = 4 }, -- Server Farm, rack cluster
-	{ name = "Trace the Data Fault", x = 57.1, z = 45, facing = "posX", style = "panel", hold = 4 }, -- Server Farm, aisle rack east face
-	{ name = "Reboot the Mainframe", x = 55, z = 31.5, facing = "negZ", style = "panel", hold = 5 }, -- Control Room, mainframe rack
-	{ name = "Sync the Archives", x = 95.6, z = 10, facing = "negX", style = "panel", hold = 4 }, -- Control Room, archive wall
-	{ name = "Reset the Security Grid", x = -40, z = -29.2, facing = "posZ", style = "panel", hold = 4 }, -- Main Hall, south wall
+	{ name = "Reroute Main Power", x = -25, z = 113.2, facing = "negZ", style = "panel", checks = 5 }, -- Power Nexus, north wall
+	{ name = "Contain the Leak", x = -54, z = 16, facing = "negZ", style = "console", checks = 3 }, -- Bio Lab, mid floor by the leak
+	{ name = "Seal the Specimen Vault", x = -94, z = 18, facing = "posX", style = "console", checks = 3 }, -- Bio Lab, by cold storage
+	{ name = "Purge the Coolant Loop", x = -44, z = 60, facing = "negZ", style = "console", checks = 4 }, -- Reactor Core, front of tank
+	{ name = "Restart the Reactor", x = -93.6, z = 45, facing = "posX", style = "panel", checks = 4 }, -- Reactor Core, west wall housing
+	{ name = "Swap the Drive Arrays", x = 66, z = 56, facing = "negZ", style = "console", checks = 3 }, -- Server Farm, rack cluster
+	{ name = "Trace the Data Fault", x = 57.1, z = 45, facing = "posX", style = "panel", checks = 3 }, -- Server Farm, aisle rack east face
+	{ name = "Reboot the Mainframe", x = 55, z = 31.5, facing = "negZ", style = "panel", checks = 4 }, -- Control Room, mainframe rack
+	{ name = "Sync the Archives", x = 95.6, z = 10, facing = "negX", style = "panel", checks = 3 }, -- Control Room, archive wall
+	{ name = "Reset the Security Grid", x = -40, z = -29.2, facing = "posZ", style = "panel", checks = 3 }, -- Main Hall, south wall
 }
 for _, def in STATIONS do
 	buildStation(def)
@@ -763,7 +767,7 @@ for _, vx in { -60, 45 } do
 	vText.Parent = vGui
 end
 box(Vector3.new(6, 1.6, 2), -20, FLOOR_Y + 0.8, -11.6, COLOR_METAL, Enum.Material.Metal, "negZ", "Bench")
-box(Vector3.new(6, 1.6, 2), 60, FLOOR_Y + 0.8, -11.6, COLOR_METAL, Enum.Material.Metal, "negZ", "Bench")
+box(Vector3.new(6, 1.6, 2), 66, FLOOR_Y + 0.8, -11.6, COLOR_METAL, Enum.Material.Metal, "negZ", "Bench") -- clear of the Control Room doorway
 
 -- ------------------------------- Bio Lab -----------------------------------
 -- Lab benches with analyzers, specimen tanks, the cold vault, and the leak.

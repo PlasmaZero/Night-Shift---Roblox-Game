@@ -8,7 +8,7 @@ A survival horror game where a crew of night-shift technicians works system task
 
 1. Round starts → the crew spawns in the atrium checkpoint, lights on (**PREP**, 8s)
 2. Night begins → `2 + night` random task terminals glow red across the facility (**TASKS**)
-3. The SENTINEL patrols the waypoint loop. **It freezes when any player looks at it. It moves when nobody is looking.** Completing a task makes noise — it comes to investigate that terminal.
+3. The SENTINEL patrols the waypoint loop. **It freezes when any player looks at it. It moves when nobody is looking.** Completing a task makes noise — it comes to investigate that terminal. A faulted skill check is louder: it surges to the alarm, and after losing sight of prey it prowls the area (violet visor) before giving up.
 4. Complete all tasks → **the power dies facility-wide** → make it back to the exit elevator under red emergency light and the ever-lit floor guide strips (**ESCAPE**; the SENTINEL gets +1 speed)
 5. Each night: more tasks, faster SENTINEL, more random blackouts
 6. Death → jumpscare → respawn after 8s; if **everyone** is dead at once the night restarts (**FAILED**)
@@ -61,20 +61,22 @@ Design intent:
 
 ### Task terminals (10 built; each night activates 2 + night at random)
 
-Floor kiosks with 35°-tilted screens, or wall-mounted displays. Every screen shows its task name, and TaskStation drives the glow: dark when idle, red when active, green when done.
+Floor kiosks with 35°-tilted screens, or wall-mounted displays. Every screen shows its task name, and TaskStation drives the glow: dark when idle, red when active, amber mid-sequence, green when done.
 
-| Task | Room | Position (X, Z) | Hold |
+Each terminal is a **calibration sequence** of server-timed skill checks (needle sweep, lock zone). Sweeps get faster and zones thinner each night; a miss faults the terminal — klaxon, one locked stage lost, SENTINEL alarm-drawn with a speed surge. Progress lives on the station, so a teammate can finish what you started.
+
+| Task | Room | Position (X, Z) | Checks |
 |---|---|---|---|
-| Reroute Main Power | Power Nexus | -25, 113 | 6s |
-| Contain the Leak | Bio Lab | -54, 16 | 4s |
-| Seal the Specimen Vault | Bio Lab | -94, 18 | 4s |
-| Purge the Coolant Loop | Reactor Core | -44, 60 | 5s |
-| Restart the Reactor | Reactor Core | -94, 45 | 5s |
-| Swap the Drive Arrays | Server Farm | 66, 56 | 4s |
-| Trace the Data Fault | Server Farm | 57, 45 | 4s |
-| Reboot the Mainframe | Control Room | 55, 31 | 5s |
-| Sync the Archives | Control Room | 96, 10 | 4s |
-| Reset the Security Grid | Main Hall | -40, -29 | 4s |
+| Reroute Main Power | Power Nexus | -25, 113 | 5 |
+| Contain the Leak | Bio Lab | -54, 16 | 3 |
+| Seal the Specimen Vault | Bio Lab | -94, 18 | 3 |
+| Purge the Coolant Loop | Reactor Core | -44, 60 | 4 |
+| Restart the Reactor | Reactor Core | -94, 45 | 4 |
+| Swap the Drive Arrays | Server Farm | 66, 56 | 3 |
+| Trace the Data Fault | Server Farm | 57, 45 | 3 |
+| Reboot the Mainframe | Control Room | 55, 31 | 4 |
+| Sync the Archives | Control Room | 96, 10 | 3 |
+| Reset the Security Grid | Main Hall | -40, -29 | 3 |
 
 ### Maintenance pods (13, hollow with a first-person vent slit)
 
@@ -190,7 +192,7 @@ Never sell "monster can't kill you" — kills the game's soul and reviews.
 
 ## 9. Build Order (realistic solo timeline)
 
-- **Done in this kit:** full HELIOS-7 facility art pass (themed rooms, door signs, guide strips, terminals, pods) + lighting/atmosphere, SENTINEL rig with live state colors, player tech suits + name tags, entity AI + freeze mechanic, sprint/stamina, flashlight, tasks, round loop, nights 1–5 scaling, blackouts, visor jumpscare, HUD, Overtime endless mode, persistent stats + lobby leaderboard, monetization scaffolding (revive / 2x battery / skip night)
+- **Done in this kit:** full HELIOS-7 facility art pass (themed rooms, door signs, guide strips, terminals, pods) + lighting/atmosphere, SENTINEL rig with live state colors, player tech suits + name tags, entity AI + freeze mechanic + search/prowl state + light-killing aura, skill-check calibration tasks with fault klaxons, sprint/stamina, flashlight, round loop, nights 1–5 scaling, blackouts, TARGET LOCK sting + HUD static dropouts, visor jumpscare, HUD, Overtime endless mode, persistent stats + lobby leaderboard, monetization scaffolding (revive / 2x battery / skip night)
 - **Week 1:** playtest + tune (entity speeds, stamina, task counts — all constants at the top of each script)
 - **Week 2:** replace placeholder audio slots with owned assets; upgrade the entity model + add animations
 - **Week 3:** polish rooms with real meshes/decals, add more STATIONS/LOCKERS entries
