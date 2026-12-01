@@ -21,9 +21,18 @@ function Rules.SentinelSpeed(night, escaping, alarmed)
 	return math.min(speed, Rules.SprintSpeed - 0.5)
 end
 
-function Rules.Calibration(night)
+function Rules.CanBypass(night, checksLeft, used)
+	return night >= 2 and checksLeft >= 2 and not used
+end
+
+function Rules.Calibration(night, bypass)
 	local difficulty = Rules.Difficulty(night)
-	return 1.60 - difficulty * 0.09, 0.26 - difficulty * 0.016
+	local duration = 1.60 - difficulty * 0.09
+	local width = 0.26 - difficulty * 0.016
+	if bypass then
+		return duration * 0.78, width * 0.70
+	end
+	return duration, width
 end
 
 function Rules.CalibrationHit(elapsed, duration, zoneStart, zoneWidth)

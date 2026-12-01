@@ -238,6 +238,7 @@ end
 
 function EntityAI.Reset()
 	stop()
+	servo:Stop()
 	noise, alarmUntil = nil, 0
 	target, strikeAt, lastSeen, searchGoal, searchUntil = nil, nil, nil, nil, 0
 	observedUntil, lastSprintCue, nextServoAt, holdAfterKillUntil = 0, 0, 0, 0
@@ -315,6 +316,7 @@ local function update()
 	if not RoundState.IsActive() then
 		if stateName ~= "idle" then
 			stop()
+			servo:Stop()
 			setState("idle")
 		end
 		return
@@ -334,6 +336,7 @@ local function update()
 	if now < observedUntil then
 		if stateName ~= "frozen" then
 			stop()
+			servo:Stop()
 			world.root.AssemblyLinearVelocity = Vector3.new(0, world.root.AssemblyLinearVelocity.Y, 0)
 			setState("frozen")
 		end

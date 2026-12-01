@@ -20,7 +20,8 @@ local function register(folder, results, ordinary)
 		if light:IsA("Light") then
 			results[light] = if ordinary then {
 				part = light:FindFirstAncestorWhichIsA("BasePart"),
-				initiallyOn = light.Enabled, brightness = light.Brightness, dipAt = 0, restoreAt = 0,
+				initiallyOn = light.Enabled, brightness = light.Brightness,
+				dipAt = os.clock() + rng:NextNumber(4, 20), restoreAt = 0,
 			} else true
 		end
 	end
@@ -37,6 +38,7 @@ register(world.facility:FindFirstChild("Lights"), fixtures, true)
 register(world.facility:FindFirstChild("EmergencyLights"), emergencyLights, false)
 
 local DARK_RANGE = 22
+local DIM_RANGE = 34
 local nextBlackout, blackoutUntil = math.huge, 0
 local previousPhase, previousAttempt
 workspace:SetAttribute("Blackout", false)
@@ -61,8 +63,8 @@ while true do
 
 	local active = RoundState.IsActive()
 	for light, fixture in fixtures do
-		local nearEntity = active and fixture.part and (fixture.part.Position - world.root.Position).Magnitude < DARK_RANGE
-		local enabled = fixture.initiallyOn and not blackedOut and not nearEntity
+		local distance = if active and fixture.part then (fixture.part.Position - world.root.Position).Magnitude else math.huge
+		local enabled = fixture.initiallyOn and not blackedOut and distance >= DARK_RANGE
 		if light.Enabled ~= enabled then
 			light.Enabled = enabled
 		end
@@ -73,18 +75,21 @@ while true do
 			end
 		end
 
-		if CollectionService:HasTag(light, "FlickerLight") and active then
+		local flicker = 1
+		if CollectionService:HasTag(light, "FlickerLight") and active and not blackedOut then
 			-- An occasional dim pulse avoids strobing and cannot relight a blackout.
 			if now >= fixture.dipAt then
 				fixture.dipAt = now + rng:NextNumber(10, 26)
 				fixture.restoreAt = now + 0.65
 			end
-			local brightness = if now < fixture.restoreAt then fixture.brightness * 0.42 else fixture.brightness
-			if light.Brightness ~= brightness then
-				light.Brightness = brightness
-			end
-		elseif light.Brightness ~= fixture.brightness then
-			light.Brightness = fixture.brightness
+			flicker = if now < fixture.restoreAt then 0.42 else 1
+		end
+		-- Dimming sweeps ahead of the darkness as the SENTINEL approaches.
+		local shadow = math.clamp((distance - DARK_RANGE) / (DIM_RANGE - DARK_RANGE), 0, 1)
+		local warning = 0.3 + math.round(shadow * 7) * 0.1
+		local brightness = fixture.brightness * math.min(warning, flicker)
+		if math.abs(light.Brightness - brightness) > 0.001 then
+			light.Brightness = brightness
 		end
 	end
 	for light in emergencyLights do

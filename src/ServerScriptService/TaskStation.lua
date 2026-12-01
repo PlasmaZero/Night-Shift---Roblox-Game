@@ -11,6 +11,7 @@ local TaskStation = {}
 local stations, sessions = {}, {}
 local world, onCountChanged, onComplete, onNoise
 local remaining = 0
+local activeNight = 1
 local nextId = 0
 local rng = Random.new()
 
@@ -36,10 +37,17 @@ local function checkCount(part)
 	return if type(count) == "number" and count == count then math.clamp(math.floor(count), 1, 8) else 3
 end
 
+local function canBypass(entry)
+	return Rules.CanBypass(activeNight, entry.total - entry.done, entry.bypassUsed)
+end
+
 local function setStatus(entry, status)
 	entry.status = status
 	entry.part:SetAttribute("StationState", status)
 	entry.prompt.Enabled = status == "ACTIVE"
+	local offerBypass = entry.prompt.Enabled and canBypass(entry)
+	entry.prompt.UIOffset = if offerBypass then Vector2.new(0, -45) else Vector2.zero
+	entry.bypassPrompt.Enabled = offerBypass
 
 	if entry.light then
 		entry.light.Enabled = status ~= "IDLE"
@@ -96,7 +104,7 @@ local function runSession(session)
 			break
 		end
 
-		local duration, width = Rules.Calibration(RoundState.Get().night)
+		local duration, width = Rules.Calibration(activeNight, session.bypass)
 		local check = {
 			id = allocateId(),
 			startsAt = workspace:GetServerTimeNow() + 0.4,
@@ -108,7 +116,8 @@ local function runSession(session)
 		TaskUpdate:FireClient(player, "check", {
 			sessionId = session.id, checkId = check.id, startsAt = check.startsAt,
 			duration = duration, zoneStart = check.zoneStart, zoneWidth = width,
-			index = entry.done + 1, total = entry.total,
+			index = if session.bypass then 1 else entry.done + 1,
+			total = if session.bypass then 1 else entry.total,
 		})
 
 		local expiresAt = check.startsAt + duration + 0.20
@@ -121,7 +130,7 @@ local function runSession(session)
 		end
 		session.check = nil
 		if check.hit then
-			entry.done += 1
+			entry.done = if session.bypass then entry.total else entry.done + 1
 			entry.blip:Play()
 			TaskUpdate:FireClient(player, "hit", { sessionId = session.id, done = entry.done, total = entry.total })
 			if entry.done >= entry.total then
@@ -140,24 +149,65 @@ local function runSession(session)
 			onNoise(entry.part.Position, true)
 			TaskUpdate:FireClient(player, "fault", { sessionId = session.id, done = entry.done, total = entry.total })
 			task.wait(1.05)
+			if session.bypass then
+				break
+			end
 		end
 	end
 	endSession(session, "cancel")
+end
+
+local function makePrompt(part, name, action)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = name
+	prompt.ActionText = action
+	prompt.ObjectText = stationName(part)
+	prompt.HoldDuration = 0.35
+	prompt.MaxActivationDistance = 8
+	prompt.RequiresLineOfSight = true
+	prompt.Exclusivity = Enum.ProximityPromptExclusivity.OnePerButton
+	prompt.Enabled = false
+	prompt.Parent = part
+	return prompt
+end
+
+local function beginSession(entry, player, bypass)
+	local state = RoundState.Get()
+	if state.phase ~= "TASKS" or entry.status ~= "ACTIVE" or sessions[player]
+		or (bypass and not canBypass(entry)) or not entry.part:IsDescendantOf(world.facility) then
+		return
+	end
+	local part = entry.part
+	local character, root = Interaction.LivingCharacter(player)
+	if not character or character:GetAttribute("Hidden")
+		or not Interaction.CanReach(character, root, part, part.Position, entry.prompt.MaxActivationDistance + 1) then
+		return
+	end
+	local session = { id = allocateId(), entry = entry, player = player, character = character, roundId = state.id, bypass = bypass }
+	entry.session = session
+	sessions[player] = session
+	if bypass then
+		entry.bypassUsed = true
+		entry.alarm:Play()
+		onNoise(part.Position, true)
+	end
+	setStatus(entry, "IN_USE")
+	TaskUpdate:FireClient(player, "begin", {
+		sessionId = session.id, name = stationName(part), done = entry.done, total = entry.total, bypass = bypass,
+	})
+	task.spawn(runSession, session)
 end
 
 local function setupStation(part)
 	if stations[part] or not part:IsA("BasePart") or not part:IsDescendantOf(world.facility) then
 		return
 	end
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "CalibrationPrompt"
-	prompt.ActionText = "Begin Calibration"
-	prompt.ObjectText = stationName(part)
-	prompt.HoldDuration = 0.35
-	prompt.MaxActivationDistance = 8
-	prompt.RequiresLineOfSight = true
-	prompt.Enabled = false
-	prompt.Parent = part
+	local prompt = makePrompt(part, "CalibrationPrompt", "Begin Calibration")
+	local bypassPrompt = makePrompt(part, "BypassPrompt", "Bypass (Loud)")
+	bypassPrompt.UIOffset = Vector2.new(0, 45)
+	bypassPrompt.KeyboardKeyCode = Enum.KeyCode.R
+	bypassPrompt.GamepadKeyCode = Enum.KeyCode.ButtonL1
+	bypassPrompt.HoldDuration = 0.65
 
 	local light = part:FindFirstChild("StatusLight")
 	if world.prototype then
@@ -169,28 +219,17 @@ local function setupStation(part)
 	end
 
 	local entry = {
-		part = part, prompt = prompt, light = light and light:IsA("Light") and light or nil,
+		part = part, prompt = prompt, bypassPrompt = bypassPrompt, light = light and light:IsA("Light") and light or nil,
 		done = 0, total = checkCount(part),
 		blip = makeSound(part, 1.5, 0.7), ding = makeSound(part, 1, 0.8), alarm = makeSound(part, 0.42, 1.4),
 	}
 	stations[part] = entry
 	setStatus(entry, "IDLE")
 	prompt.Triggered:Connect(function(player)
-		local state = RoundState.Get()
-		if state.phase ~= "TASKS" or entry.status ~= "ACTIVE" or sessions[player] then
-			return
-		end
-		local character, root = Interaction.LivingCharacter(player)
-		if not character or character:GetAttribute("Hidden")
-			or not Interaction.CanReach(character, root, part, part.Position, prompt.MaxActivationDistance + 1) then
-			return
-		end
-		local session = { id = allocateId(), entry = entry, player = player, character = character, roundId = state.id }
-		entry.session = session
-		sessions[player] = session
-		setStatus(entry, "IN_USE")
-		TaskUpdate:FireClient(player, "begin", { sessionId = session.id, name = stationName(part), done = entry.done, total = entry.total })
-		task.spawn(runSession, session)
+		beginSession(entry, player, false)
+	end)
+	bypassPrompt.Triggered:Connect(function(player)
+		beginSession(entry, player, true)
 	end)
 end
 
@@ -206,6 +245,7 @@ local function removeStation(part)
 	setStatus(entry, "IDLE")
 	stations[part] = nil
 	entry.prompt:Destroy()
+	entry.bypassPrompt:Destroy()
 	entry.blip:Destroy()
 	entry.ding:Destroy()
 	entry.alarm:Destroy()
@@ -277,13 +317,16 @@ function TaskStation.Reset()
 end
 
 function TaskStation.Activate(night, crewSize)
+	activeNight = night
 	TaskStation.Reset()
 	local pool = {}
 	for _, entry in stations do
 		if entry.part:IsDescendantOf(world.facility) then
 			entry.done = 0
 			entry.total = checkCount(entry.part)
+			entry.bypassUsed = false
 			entry.prompt.ObjectText = stationName(entry.part)
+			entry.bypassPrompt.ObjectText = entry.prompt.ObjectText
 			table.insert(pool, entry)
 		end
 	end

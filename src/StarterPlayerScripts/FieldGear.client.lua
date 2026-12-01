@@ -27,9 +27,18 @@ local function deploy(_, inputState)
 	return Enum.ContextActionResult.Sink
 end
 
-ContextActionService:BindAction("NightShiftDecoy", deploy, true, Enum.KeyCode.G, Enum.KeyCode.DPadUp)
-ContextActionService:SetTitle("NightShiftDecoy", "DECOY")
-ContextActionService:SetPosition("NightShiftDecoy", UDim2.new(1, -90, 1, -205))
+local function updateControl()
+	if player:GetAttribute("RoundRole") == "Crew" then
+		ContextActionService:BindAction("NightShiftDecoy", deploy, true, Enum.KeyCode.G, Enum.KeyCode.DPadUp)
+		ContextActionService:SetTitle("NightShiftDecoy", "DECOY")
+		ContextActionService:SetPosition("NightShiftDecoy", UDim2.new(1, -90, 1, -205))
+	else
+		ContextActionService:UnbindAction("NightShiftDecoy")
+	end
+end
+
+player:GetAttributeChangedSignal("RoundRole"):Connect(updateControl)
+updateControl()
 
 local sinceSample = 0
 RunService:BindToRenderStep("NightShiftLook", Enum.RenderPriority.Camera.Value + 1, function(dt)

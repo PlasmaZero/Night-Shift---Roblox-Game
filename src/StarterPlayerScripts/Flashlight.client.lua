@@ -45,9 +45,18 @@ local function toggle(_, inputState)
 	return Enum.ContextActionResult.Sink
 end
 
-ContextActionService:BindAction("NightShiftFlashlight", toggle, true, Enum.KeyCode.F, Enum.KeyCode.ButtonY)
-ContextActionService:SetTitle("NightShiftFlashlight", "LIGHT")
-ContextActionService:SetPosition("NightShiftFlashlight", UDim2.new(1, -165, 1, -205))
+local function updateControl()
+	if player:GetAttribute("RoundRole") == "Crew" then
+		ContextActionService:BindAction("NightShiftFlashlight", toggle, true, Enum.KeyCode.F, Enum.KeyCode.ButtonY)
+		ContextActionService:SetTitle("NightShiftFlashlight", "LIGHT")
+		ContextActionService:SetPosition("NightShiftFlashlight", UDim2.new(1, -165, 1, -205))
+	else
+		ContextActionService:UnbindAction("NightShiftFlashlight")
+	end
+end
+
+player:GetAttributeChangedSignal("RoundRole"):Connect(updateControl)
+updateControl()
 
 RunService:BindToRenderStep("NightShiftFlashlight", Enum.RenderPriority.Camera.Value + 1, function(dt)
 	local current = workspace.CurrentCamera

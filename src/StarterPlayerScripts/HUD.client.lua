@@ -177,6 +177,9 @@ local function renderRound()
 	displayedSecond = seconds
 	winOverlay.Visible = phase == "WON"
 	hint.Visible = phase == "PREP" and night == 1
+	staminaBg.Visible = role == "Crew"
+	batteryLabel.Visible = role == "Crew"
+	batteryBg.Visible = role == "Crew"
 	local overtime = night > Rules.StandardNights
 	local nightLabel = if overtime then ("OVERTIME • NIGHT %d"):format(night) else ("NIGHT %d"):format(night)
 	banner.TextColor3 = COLOR_RED
@@ -195,6 +198,7 @@ local function renderRound()
 		banner.Text = ("%s  •  %02d"):format(nightLabel, seconds)
 		objective.Text = if seconds == 0 then "Waiting for the crew to spawn."
 			elseif overtime then "The doors never opened. It knows you stayed."
+			elseif night == 2 then "Emergency bypasses are online. Using one sounds an alarm."
 			else "Learn the route back to the elevator. Sprinting gives away your position."
 	elseif phase == "TASKS" then
 		banner.Text = ("%s  •  %d TERMINALS LEFT"):format(nightLabel, state.remaining)

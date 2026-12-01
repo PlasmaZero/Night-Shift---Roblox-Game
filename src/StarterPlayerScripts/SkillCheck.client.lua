@@ -19,6 +19,7 @@ local TaskUpdate = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("TaskU
 local player = Players.LocalPlayer
 
 local COLOR_CYAN = Color3.fromRGB(90, 220, 255)
+local COLOR_AMBER = Color3.fromRGB(255, 187, 80)
 local COLOR_RED = Color3.fromRGB(255, 60, 45)
 local COLOR_GREEN = Color3.fromRGB(90, 230, 120)
 local COLOR_TEXT = Color3.fromRGB(200, 205, 215)
@@ -156,6 +157,7 @@ local leaveButton = mk("TextButton", {
 mk("UICorner", { CornerRadius = UDim.new(0, 5) }, leaveButton)
 
 local check, sessionId
+local bypass = false
 local completion = 0
 local faultAlpha = 0 -- drives the red wash + container shake
 local boundInput = false
@@ -230,16 +232,21 @@ TaskUpdate.OnClientEvent:Connect(function(action, data)
 	if action == "begin" then
 		completion += 1
 		sessionId = data.sessionId
+		bypass = data.bypass == true
 		check = nil
 		container.Visible = true
 		leaveButton.Visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch
 		title.Text = string.upper(data.name)
-		status.TextColor3 = COLOR_TEXT
-		status.Text = "CALIBRATING..."
+		local accent = if bypass then COLOR_AMBER else COLOR_CYAN
+		title.TextColor3 = accent
+		zone.BackgroundColor3 = accent
+		status.TextColor3 = if bypass then COLOR_AMBER else COLOR_TEXT
+		status.Text = if bypass then "BYPASS ARMED. SENTINEL ALERTED." else "CALIBRATING..."
+		pipRow.Visible = not bypass
 		setPips(data.done, data.total)
 		zone.Visible = false
 		needle.Visible = false
-		barStroke.Color = COLOR_CYAN
+		barStroke.Color = accent
 		bindInput()
 		return
 	end
@@ -253,9 +260,9 @@ TaskUpdate.OnClientEvent:Connect(function(action, data)
 		needle.Position = UDim2.new(0, 0, 0, -3)
 		zone.Visible = true
 		needle.Visible = true
-		barStroke.Color = COLOR_CYAN
-		status.TextColor3 = COLOR_TEXT
-		status.Text = "GET READY…"
+		barStroke.Color = if bypass then COLOR_AMBER else COLOR_CYAN
+		status.TextColor3 = if bypass then COLOR_AMBER else COLOR_TEXT
+		status.Text = if bypass then "ALARM ACTIVE. GET READY." else "GET READY…"
 	elseif action == "hit" then
 		check = nil
 		zone.Visible = false
@@ -270,7 +277,7 @@ TaskUpdate.OnClientEvent:Connect(function(action, data)
 		setPips(data.done, data.total)
 		barStroke.Color = COLOR_RED
 		status.TextColor3 = COLOR_RED
-		status.Text = "CALIBRATION FAULT • SENTINEL ALERTED"
+		status.Text = if bypass then "BYPASS FAILED. CALIBRATE MANUALLY." else "CALIBRATION FAULT • SENTINEL ALERTED"
 		faultAlpha = 1
 		faultSound:Play()
 	elseif action == "done" then
@@ -311,7 +318,8 @@ RunService.RenderStepped:Connect(function(dt)
 			local input = UserInputService.PreferredInput
 			local label = if input == Enum.PreferredInput.Touch then "HIT"
 				elseif input == Enum.PreferredInput.Gamepad then "X" else "E / CLICK"
-			status.Text = ("%d/%d  •  LOCK [%s]"):format(check.index, check.total, label)
+			status.Text = if bypass then ("BYPASS  •  LOCK [%s]"):format(label)
+				else ("%d/%d  •  LOCK [%s]"):format(check.index, check.total, label)
 		end
 	end
 
