@@ -1,242 +1,291 @@
---[[
-	GameManager (Script -> ServerScriptService)
-	Round/night manager and phase state machine:
-
-	  PREP   - short breather in the lobby, tasks not yet live
-	  TASKS  - N random task stations are active (N = 2 + night)
-	  ESCAPE - all tasks done; power dies, elevator light turns green,
-	           get back to the elevator to end the night
-	  FAILED - everyone died at once; the same night restarts
-	           (in OVERTIME the run is over instead — back to night 1)
-	  WON    - survived all 5 nights; after the credits the shift does NOT
-	           end: OVERTIME begins — endless nights 6, 7, 8... that only
-	           stop when the facility finally claims everyone
-
-	Broadcasts state via ReplicatedStorage/Remotes/NightChanged:
-	  FireAllClients(night, tasksRemaining, phase)
-	and mirrors Night/Phase as workspace attributes so loosely-coupled
-	scripts (Monetization, future systems) can react without a remote.
-
-	Also enforces first-person for every player (backs up the StarterPlayer
-	setting for manually-assembled places).
-
-	Uses (created elsewhere):
-	  workspace/ExitZone            - elevator trigger (MapBuilder)
-	  workspace/Facility            - for the ElevatorLight (MapBuilder)
-	  _G.ActivateStations(count)    - TaskStation.server.lua
-	  _G.EntityReset()              - EntityAI.server.lua
-	  _G.StatsNightSurvived(n, plrs)- StatsService.server.lua (optional)
-
-	Exposes:
-	  _G.SkipNight() - completes the current task phase instantly
-	                   (Monetization's Skip Night developer product)
-]]
-
 local Players = game:GetService("Players")
+Players.CharacterAutoLoads = false
+
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local NightChanged = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("NightChanged")
+local Rules = require(ReplicatedStorage:WaitForChild("GameRules"))
+local RoundState = require(script.Parent.RoundState)
+local World = require(script.Parent.World)
+local Interaction = require(script.Parent.Interaction)
+local TaskStation = require(script.Parent.TaskStation)
+local EntityAI = require(script.Parent.EntityAI)
+local Stats = require(script.Parent.StatsService)
+local Entitlements = require(script.Parent.Entitlements)
 
-local PREP_SECONDS = 8
-local FAIL_RESTART_SECONDS = 6
-local WIN_RESTART_SECONDS = 15
+RoundState.Set("WAITING", 1)
 
-local GameState = {
-	Night = 1,
-	MaxNights = 5, -- the "shift"; nights beyond this are OVERTIME (endless)
-	TasksRemaining = 0,
-	Phase = "PREP",
-	Active = false, -- true during TASKS/ESCAPE (used by EntityAI/NightEvents)
-}
-_G.GameState = GameState -- simple shared state, starter-kit style
-
-local transitioning = false
-
-local function broadcast()
-	workspace:SetAttribute("Night", GameState.Night)
-	workspace:SetAttribute("Phase", GameState.Phase)
-	NightChanged:FireAllClients(GameState.Night, GameState.TasksRemaining, GameState.Phase)
+local world, setupError = World.Get()
+if not world then
+	warn("[Night Shift] Facility setup: " .. setupError)
+	RoundState.Set("SETUP", 1)
+	return
 end
 
-local function setPhase(phase)
-	GameState.Phase = phase
-	GameState.Active = phase == "TASKS" or phase == "ESCAPE"
-	broadcast()
-end
+local times = Rules.RoundTimes
+local connected, roster = {}, {}
+local spawnRequests, loading = {}, {}
+local attempt = 0
+local extracted = 0
+local wipeAt
+local elevatorIndicator = world.facility:FindFirstChild("ElevatorLight", true)
 
-local function setElevatorLight(open)
-	local facility = workspace:FindFirstChild("Facility")
-	local light = facility and facility:FindFirstChild("ElevatorLight", true)
-	if light then
-		local color = open and Color3.fromRGB(70, 255, 110) or Color3.fromRGB(255, 40, 40)
-		light.Color = color
-		local point = light:FindFirstChildOfClass("PointLight")
-		if point then
-			point.Color = color
+local function setElevator(open)
+	if elevatorIndicator and elevatorIndicator:IsA("BasePart") then
+		local color = if open then Color3.fromRGB(70, 255, 110) else Color3.fromRGB(255, 40, 40)
+		elevatorIndicator.Color = color
+		local light = elevatorIndicator:FindFirstChildWhichIsA("Light")
+		if light then
+			light.Color = color
 		end
 	end
 end
 
-local function tasksForNight(night)
-	return 2 + night -- night 1 = 3 tasks ... night 5 = 7
-end
-
-local function startNight(night)
-	transitioning = true
-	GameState.Night = night
-	GameState.TasksRemaining = 0
-	setElevatorLight(false)
-	setPhase("PREP")
-
-	if _G.EntityReset then
-		_G.EntityReset()
-	end
-	for _, player in Players:GetPlayers() do
-		player:LoadCharacter() -- everyone fresh in the lobby, lockers released
-	end
-
-	task.wait(PREP_SECONDS)
-	local wanted = tasksForNight(night)
-	GameState.TasksRemaining = _G.ActivateStations and _G.ActivateStations(wanted) or wanted
-	setPhase("TASKS")
-	if GameState.TasksRemaining <= 0 then
-		-- no stations registered (map stripped?) — never softlock the round
-		warn("[GameManager] No task stations found — opening the exit")
-		setPhase("ESCAPE")
-		setElevatorLight(true)
-	end
-	transitioning = false
-	print(("[GameManager] Night %d started: %d tasks"):format(night, GameState.TasksRemaining))
-end
-
--- called by TaskStation.server.lua when a station completes
-function _G.TaskCompleted()
-	if GameState.Phase ~= "TASKS" then
-		return
-	end
-	GameState.TasksRemaining = math.max(0, GameState.TasksRemaining - 1)
-	if GameState.TasksRemaining <= 0 then
-		setPhase("ESCAPE")
-		setElevatorLight(true)
-	else
-		broadcast()
+local function removeCharacter(player, character)
+	if character and player.Character == character then
+		player.Character = nil
+		character:Destroy()
 	end
 end
 
--- Skip Night developer product (Monetization.server.lua). Completes the task
--- phase outright — the buyer still has to survive the escape run.
-function _G.SkipNight()
-	if transitioning or GameState.Phase ~= "TASKS" then
-		return false
-	end
-	GameState.TasksRemaining = 0
-	setPhase("ESCAPE")
-	setElevatorLight(true)
-	return true
-end
-
--- night ends when a living player reaches the elevator during ESCAPE
-local function onExitTouched(hit)
-	if transitioning or GameState.Phase ~= "ESCAPE" then
-		return
-	end
-	local char = hit and hit.Parent
-	local player = char and Players:GetPlayerFromCharacter(char)
-	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	if not player or not humanoid or humanoid.Health <= 0 then
-		return
-	end
-
-	-- everyone still standing gets credit for the night (StatsService)
-	if _G.StatsNightSurvived then
-		local survivors = {}
-		for _, p in Players:GetPlayers() do
-			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 then
-				table.insert(survivors, p)
-			end
-		end
-		_G.StatsNightSurvived(GameState.Night, survivors)
-	end
-
-	if GameState.Night == GameState.MaxNights then
-		-- shift complete — but the doors don't open. OVERTIME begins.
-		transitioning = true
-		setPhase("WON")
-		print("[GameManager] SHIFT SURVIVED — entering OVERTIME")
-		task.wait(WIN_RESTART_SECONDS)
-		startNight(GameState.Night + 1)
-	else
-		startNight(GameState.Night + 1)
-	end
-end
-
-task.spawn(function()
-	local exitZone = workspace:WaitForChild("ExitZone", 30)
-	if exitZone then
-		exitZone.Touched:Connect(onExitTouched)
-	else
-		warn("[GameManager] ExitZone not found — is MapBuilder running?")
-	end
-end)
-
--- if every player is dead at the same time: nights 1-5 restart, but an
--- OVERTIME wipe ends the whole run — the shift starts over at night 1
-local function checkAllDead()
-	if transitioning or not GameState.Active then
-		return
-	end
-	for _, player in Players:GetPlayers() do
-		local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if humanoid and humanoid.Health > 0 then
+local function watchDeath(player, member, character, humanoid)
+	local function down()
+		if roster[player] ~= member or member.character ~= character or member.extracted or member.downedCharacter == character then
 			return
 		end
+		member.downedCharacter = character
+		local state = RoundState.Get()
+		player:SetAttribute("RoundRole", "Down")
+		local now = workspace:GetServerTimeNow()
+		member.respawnAt = now + (if state.phase == "PREP" then 2 else times.Respawn)
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root and RoundState.IsActive() and Entitlements.CanRevive(player) and not member.reviveUsed then
+			member.reviveAt = now + 3.5
+			member.reviveCFrame = root.CFrame + Vector3.new(0, 2, 0)
+		end
 	end
-	transitioning = true
-	setPhase("FAILED")
-	if _G.EntityReset then
-		_G.EntityReset()
-	end
-	task.wait(FAIL_RESTART_SECONDS)
-	if GameState.Night > GameState.MaxNights then
-		print(("[GameManager] OVERTIME run ended on night %d"):format(GameState.Night))
-		startNight(1)
-	else
-		startNight(GameState.Night)
+	humanoid.Died:Once(down)
+	if humanoid.Health <= 0 then
+		down()
 	end
 end
 
-local function watchPlayer(player)
-	player.CameraMode = Enum.CameraMode.LockFirstPerson -- forced first person
-	local function hookCharacter(char)
-		local humanoid = char:WaitForChild("Humanoid")
-		humanoid.Died:Connect(function()
-			task.delay(0.7, checkAllDead) -- after the kill lands
-		end)
+local function requestSpawn(player, member, position)
+	member.spawning = true
+	member.respawnAt, member.reviveAt = nil, nil
+	spawnRequests[player] = { member = member, position = position }
+	if loading[player] then
+		return
 	end
-	player.CharacterAdded:Connect(hookCharacter)
-	if player.Character then -- character can beat this script at server start
-		task.spawn(hookCharacter, player.Character)
-	end
-	-- late joiners need the current state
-	task.delay(2, function()
-		if player.Parent then
-			NightChanged:FireClient(player, GameState.Night, GameState.TasksRemaining, GameState.Phase)
+	loading[player] = true
+	task.spawn(function()
+		while spawnRequests[player] do
+			local request = spawnRequests[player]
+			spawnRequests[player] = nil
+			local requestedMember = request.member
+			if connected[player] and roster[player] == requestedMember then
+				player.RespawnLocation = world.spawn
+				local ok, err = pcall(function()
+					player:LoadCharacterAsync()
+				end)
+				local character = player.Character
+				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+				local phase = RoundState.Get().phase
+				local allowed = phase == "PREP" or phase == "TASKS" or (phase == "ESCAPE" and request.position)
+				if connected[player] and roster[player] == requestedMember and allowed then
+					requestedMember.spawning = false
+					if ok and humanoid then
+						requestedMember.character = character
+						requestedMember.downedCharacter = nil
+						requestedMember.started = true
+						if request.position then
+							character:PivotTo(request.position)
+							requestedMember.reviveUsed = true
+						end
+						player:SetAttribute("RoundRole", "Crew")
+						watchDeath(player, requestedMember, character, humanoid)
+					else
+						warn("[Night Shift] Couldn't spawn " .. player.Name .. ": " .. tostring(err))
+						requestedMember.respawnAt = workspace:GetServerTimeNow() + 2
+					end
+				else
+					requestedMember.spawning = false
+					if ok then
+						removeCharacter(player, character)
+					end
+				end
+			end
 		end
+		loading[player] = nil
 	end)
 end
 
-Players.RespawnTime = 8
-Players.PlayerAdded:Connect(watchPlayer)
-for _, player in Players:GetPlayers() do
-	watchPlayer(player)
+local function admit(player)
+	local member = {}
+	roster[player] = member
+	player:SetAttribute("RoundRole", "Waiting")
+	player:SetAttribute("DecoyReady", true)
+	requestSpawn(player, member)
 end
 
--- boot: wait for the map and the first player, then night 1
-task.spawn(function()
-	workspace:WaitForChild("ExitZone", 60)
-	while #Players:GetPlayers() == 0 do
-		task.wait(1)
+local function startNight(night, now)
+	attempt += 1
+	roster = {}
+	extracted = 0
+	wipeAt = nil
+	TaskStation.Reset()
+	setElevator(false)
+	RoundState.Set("PREP", night, 0, attempt, now + times.Prep)
+	EntityAI.Reset()
+	for player in connected do
+		admit(player)
 	end
-	task.wait(3)
-	startNight(1)
+end
+
+local function updateTaskCount(remaining)
+	local state = RoundState.Get()
+	if state.phase ~= "TASKS" then
+		return
+	end
+	if remaining <= 0 then
+		wipeAt = nil
+		setElevator(true)
+		RoundState.Set("ESCAPE", state.night, 0, attempt, workspace:GetServerTimeNow() + times.Escape, extracted)
+	else
+		RoundState.Set("TASKS", state.night, remaining, attempt)
+	end
+end
+
+local function finishNight(state, now)
+	setElevator(false)
+	TaskStation.Reset()
+	if extracted == 0 then
+		RoundState.Set("FAILED", state.night, 0, attempt, now + times.Failed)
+	elseif state.night == Rules.StandardNights then
+		RoundState.Set("WON", state.night, 0, attempt, now + times.Won, extracted)
+	else
+		RoundState.Set("CLEARED", state.night, 0, attempt, now + times.Cleared, extracted)
+	end
+end
+
+local function addPlayer(player)
+	if connected[player] then
+		return
+	end
+	connected[player] = true
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	player:SetAttribute("RoundRole", "Waiting")
+	player:SetAttribute("DecoyReady", false)
+	local phase = RoundState.Get().phase
+	if phase == "PREP" or phase == "TASKS" then
+		admit(player)
+	end
+end
+
+local function insideExit(point)
+	local position = world.exit.CFrame:PointToObjectSpace(point)
+	local halfSize = world.exit.Size / 2
+	return math.abs(position.X) <= halfSize.X and math.abs(position.Y) <= halfSize.Y and math.abs(position.Z) <= halfSize.Z
+end
+
+local function updateActive(state, now)
+	if state.phase == "ESCAPE" and now >= state.endsAt then
+		finishNight(state, now)
+		return
+	end
+
+	local standing, incoming, reviving = 0, 0, 0
+	for player, member in roster do
+		local character, root = Interaction.LivingCharacter(player)
+		if character and character == member.character then
+			if state.phase == "ESCAPE" and not character:GetAttribute("Hidden") and insideExit(root.Position) then
+				member.extracted = true
+				player:SetAttribute("RoundRole", "Extracted")
+				player:SetAttribute("DecoyReady", false)
+				extracted += 1
+				Stats.RecordEscape(player, state.night)
+				removeCharacter(player, character)
+			else
+				standing += 1
+			end
+		elseif not member.extracted then
+			if state.phase == "TASKS" and not member.started and (member.spawning or member.respawnAt) then
+				incoming += 1
+			end
+			if member.reviveAt or (member.spawning and state.phase == "ESCAPE") then
+				reviving += 1
+			end
+		end
+	end
+
+	if extracted ~= state.extracted and state.phase == "ESCAPE" then
+		RoundState.Set("ESCAPE", state.night, 0, attempt, state.endsAt, extracted)
+	end
+	if standing == 0 and incoming == 0 and (extracted == 0 or reviving == 0) then
+		if extracted > 0 or (wipeAt and now >= wipeAt) then
+			finishNight(state, now)
+			return
+		end
+		wipeAt = wipeAt or (now + 0.65)
+	else
+		wipeAt = nil
+	end
+
+	for player, member in roster do
+		if not member.extracted and not member.spawning then
+			if member.reviveAt then
+				if now >= member.reviveAt and (standing > 0 or extracted > 0) then
+					requestSpawn(player, member, member.reviveCFrame)
+				end
+			elseif member.respawnAt and now >= member.respawnAt and state.phase == "TASKS"
+				and (standing > 0 or not member.started) then
+				requestSpawn(player, member)
+			end
+		end
+	end
+end
+
+Stats.Start(world)
+Entitlements.Start()
+EntityAI.Start(world)
+TaskStation.Start(world, updateTaskCount, Stats.RecordTask, EntityAI.Hear)
+
+Players.PlayerAdded:Connect(addPlayer)
+Players.PlayerRemoving:Connect(function(player)
+	connected[player], roster[player], spawnRequests[player] = nil, nil, nil
 end)
+for _, player in Players:GetPlayers() do
+	addPlayer(player)
+end
+
+while true do
+	local state, now = RoundState.Get(), workspace:GetServerTimeNow()
+	if not next(connected) then
+		if state.phase ~= "WAITING" then
+			roster = {}
+			TaskStation.Reset()
+			setElevator(false)
+			RoundState.Set("WAITING", 1)
+			EntityAI.Reset()
+		end
+	elseif state.phase == "WAITING" then
+		startNight(1, now)
+	elseif state.phase == "PREP" then
+		local crewSize = 0
+		for player, member in roster do
+			if Interaction.LivingCharacter(player) then
+				crewSize += 1
+			elseif member.respawnAt and now >= member.respawnAt and not member.spawning then
+				requestSpawn(player, member)
+			end
+		end
+		if now >= state.endsAt and crewSize > 0 then
+			local remaining = TaskStation.Activate(state.night, crewSize)
+			RoundState.Set("TASKS", state.night, remaining, attempt)
+			updateTaskCount(remaining)
+		end
+	elseif state.phase == "TASKS" or state.phase == "ESCAPE" then
+		updateActive(state, now)
+	elseif now >= state.endsAt then
+		startNight(Rules.NextNight(state.night, state.phase == "WON" or state.phase == "CLEARED"), now)
+	end
+	task.wait(0.1)
+end

@@ -1,69 +1,56 @@
-# NIGHT SHIFT — Complete Roblox Horror Game Build Guide
+# NIGHT SHIFT Studio handoff
 
-A survival horror game where a crew of night-shift technicians works system tasks through 5 escalating nights in the HELIOS-7 research facility while the SENTINEL — a rogue security machine that only moves when unobserved — hunts them. The entire playable level, the SENTINEL rig, and the player suits are generated in code — this guide documents the design and exactly where everything is.
+The repository provides the playable prototype and the gameplay scripts for the Studio-built HELIOS-7 facility. Build the final layout, props, suits, SENTINEL figure, and audio in Studio. A new empty place runs the prototype immediately.
 
----
+## Connect an authored place
 
-## 1. Core Game Loop
+1. Connect Rojo in edit mode. The project manages gameplay scripts, first-person settings, shared modules, and remote events. Build and save the world in the Studio place. [Roblox’s partially managed Rojo workflow](https://create.roblox.com/docs/projects/rojo)
+2. Set the Workspace boolean attribute `UseStudioWorld` to `true` while assembling the facility. Any reserved root name in the table below also selects the authored place. A partial setup reports its missing gameplay objects in the server Output.
+3. Place the required objects directly under Workspace using these exact names. Put the tagged interactions inside `Facility`. Press **Play** after wiring them.
+4. Set the authored place’s lighting in Studio. The prototype configures its own ambient settings at runtime.
 
-1. Round starts → the crew spawns in the atrium checkpoint, lights on (**PREP**, 8s)
-2. Night begins → `2 + night` random task terminals glow red across the facility (**TASKS**)
-3. The SENTINEL patrols the waypoint loop. **It freezes when any player looks at it. It moves when nobody is looking.** Completing a task makes noise — it comes to investigate that terminal. A faulted skill check is louder: it surges to the alarm, and after losing sight of prey it prowls the area (violet visor) before giving up.
-4. Complete all tasks → **the power dies facility-wide** → make it back to the exit elevator under red emergency light and the ever-lit floor guide strips (**ESCAPE**; the SENTINEL gets +1 speed)
-5. Each night: more tasks, faster SENTINEL, more random blackouts
-6. Death → jumpscare → respawn after 8s; if **everyone** is dead at once the night restarts (**FAILED**)
-7. Beat Night 5 → win screen (**WON**) → **OVERTIME**: endless nights 6, 7, 8... at capped night-5 difficulty. An Overtime wipe ends the run (best night recorded) and a new shift starts at night 1.
+| Workspace object | Class and behavior |
+|---|---|
+| `Facility` | Folder or Model for the rooms and interaction anchors. Include at least one valid task terminal. The prototype uses ten. |
+| `NightShiftSpawn` | Enabled, neutral `SpawnLocation` at the checkpoint. Set `Duration` to 0 for immediate vulnerability during late-join play. |
+| `ExitZone` | Anchored `BasePart` volume inside the elevator, large enough to contain a standing avatar’s HumanoidRootPart. Disable `CanCollide` and `CanQuery`. |
+| `EntitySpawn` | Anchored `BasePart` marker. Its CFrame is the SENTINEL HumanoidRootPart’s spawn transform. Disable `CanCollide` and `CanQuery`. |
+| `Entity` | A `Model` with direct children `Humanoid`, unanchored `HumanoidRootPart`, and `Head`. Use a welded, navigable rig. Optional BaseParts named `Visor` and `Core`, and a `PointLight` under Head, pick up state colors. |
+| `Waypoints` | Folder of anchored `BasePart` markers `WP1`, `WP2`, and so on. The SENTINEL sorts them numerically. Leave adequate clearance around each marker and disable `CanCollide` and `CanQuery`. |
 
-Target session: 15–25 min full run. Rounds are individually short so death doesn't feel brutal — and Overtime gives the leaderboard chasers a reason to stay past the win.
+| Optional Studio object | How gameplay uses it |
+|---|---|
+| BasePart with tag `TaskStation` | Adds a calibration prompt. Anchor it where the player can see and reach it. Set string `TaskName` and number `Checks` (1–8, default 3). For custom art, listen to `StationState` (`IDLE`, `ACTIVE`, `IN_USE`, `COMPLETE`) or add a Light named `StatusLight` under the anchor. |
+| BasePart with tag `HidingSpot` | Use an anchored invisible, non-colliding interior marker at avatar-root height. Its LookVector faces out. An optional `Entry` Attachment marks the entry/exit position. The default is four studs forward. Leave clear floor at the exit and room for a first-person view from the inside. |
+| `Facility/Lights` and `Facility/EmergencyLights` | Put normal and backup Light instances under the appropriate folder, including via Parts or Attachments. Normal lights start at their authored settings. Emergency lights turn on during power cuts. Tag an individual normal Light `FlickerLight` for an occasional slow dim. |
+| BasePart `ElevatorLight` under `Facility` | Optional red/green exit indicator. A Light under it changes color too. |
+| BasePart `LeaderboardBoard` under `Facility` | Optional board surface. Its Front face carries the longest-shifts leaderboard. |
 
-## 2. Why This Design Works on Roblox
+The prototype suit is applied only in the generated place. The authored place uses Studio’s character setup. Keep walls and closed doors queryable so they block the SENTINEL’s vision. Use the Navigation Mesh overlay to verify routes through each doorway with a 2-stud agent radius and a 6-stud height. [Roblox pathfinding and navigation visualization](https://create.roblox.com/docs/characters/pathfinding)
 
-- **The "don't blink" mechanic is clip-bait.** TikTok/YouTube Shorts of players screaming while walking backwards = free marketing. Doors grew almost entirely on this.
-- **Task-based objectives** give players a reason to move through dangerous space instead of camping.
-- **The escape phase** turns every round's ending into a chase clip.
-- **Night structure** = natural difficulty curve + natural place to sell revives/skips.
-- **Small dense map** with long sightlines = the freeze mechanic stays fun.
+## Layout reference
 
-## 3. The Map (generated by MapBuilder.server.lua)
+The prototype gives the crew three long views between short, risky crossovers. Use the Main Hall and Central Corridor to let one player hold the SENTINEL in view while a teammate works. Keep two useful routes out of the four work rooms. The Power Nexus has one entrance and should feel like a deliberate commitment.
 
-One level, ~200×185 studs, ten connected areas. +Z is "north".
-
+```mermaid
+flowchart TD
+    A["Atrium & elevator"] --- H["Main Hall"]
+    H --- B["Bio Lab"]
+    H --- C["Central Corridor"]
+    H --- O["Control Room"]
+    B --- R["Reactor Core"]
+    B --- C
+    O --- C
+    O --- S["Server Farm"]
+    R --- C
+    S --- C
+    R --- N["Back Corridor"]
+    C --- N
+    S --- N
+    N --- P["Power Nexus"]
 ```
-         X=-100          X=-40 X=-10 X=10                X=100
-  Z=114                  ┌────────┐
-                         │ POWER  │        (task: main power)
-  Z=90   ┌───────────────┴───D────┴──────────────────────┐
-         │                BACK CORRIDOR                   │
-  Z=78   ├──────D─────────────┬═══┬─────────D─────────────┤
-         │                    │ C │                        │
-         │   REACTOR CORE    D│ O │D     SERVER FARM       │
-         │  (coolant/reactor) │ R │   (drives/data fault)  │
-  Z=35   ├────D───────────────┤ R ├──────────────────D────┤
-         │                    │ I │                        │
-         │     BIO LAB       D│ D │D     CONTROL ROOM      │
-         │   (leak/vault)     │ O │  (mainframe/archives)  │
-  Z=-10  ├───────D────────────┴═══┴────D──────────────────┤
-         │                MAIN HALL  (task: security grid) │
-  Z=-30  └───────────────┬────D────┬───────────────────────┘
-                         │ ATRIUM  │      (spawn)
-  Z=-60                  └───╥───╥─┘
-                             │ELEV│      (exit zone)
-  Z=-70                      └────┘
-```
 
-Design intent:
-
-- **Main Hall + Central Corridor** — the two long sightlines. The freeze mechanic needs places where you can hold it in view while you back away.
-- **Four task rooms** (Bio Lab, Reactor Core, Control Room, Server Farm) each connect to BOTH the corridor and another route, so you are never cornered with one exit.
-- **Power Nexus** — the risk room: farthest from the elevator, one door.
-- **Atrium/Elevator** — round start and end: a security checkpoint with a scanner gate into the hall, the HELIOS-7 marque, and the LONGEST SHIFTS leaderboard. The elevator light flips red → green when the escape opens.
-- **Wayfinding is diegetic** — illuminated door signs name every room, and embedded floor guide strips (which stay lit through blackouts) route the hall, corridors, and atrium back toward the elevator. Players learn the escape routes just by walking them.
-
-### Task terminals (10 built; each night activates 2 + night at random)
-
-Floor kiosks with 35°-tilted screens, or wall-mounted displays. Every screen shows its task name, and TaskStation drives the glow: dark when idle, red when active, amber mid-sequence, green when done.
-
-Each terminal is a **calibration sequence** of server-timed skill checks (needle sweep, lock zone). Sweeps get faster and zones thinner each night; a miss faults the terminal — klaxon, one locked stage lost, SENTINEL alarm-drawn with a speed surge. Progress lives on the station, so a teammate can finish what you started.
+Keep the exit route readable after a power cut. Use stable floor markings or low emergency lights, then put the jumpscare outside the route-reading moments. Give the SENTINEL’s servo clicks room to breathe. Silence after a sound is more useful than continuous ambient noise for teaching players to listen.
 
 | Task | Room | Position (X, Z) | Checks |
 |---|---|---|---|
@@ -78,128 +65,23 @@ Each terminal is a **calibration sequence** of server-timed skill checks (needle
 | Sync the Archives | Control Room | 96, 10 | 3 |
 | Reset the Security Grid | Main Hall | -40, -29 | 3 |
 
-### Maintenance pods (13, hollow with a first-person vent slit)
+## Playtest checklist
 
-Each pod carries a dim cyan door-edge status strip, so they're findable in the dark without lighting up the whole room.
-
-| Location | Position (X, Z) |
+| Scenario | Expected result |
 |---|---|
-| Bio Lab (corridor wall / hall wall) | -12, 20 and -70, -8 |
-| Reactor Core (corridor wall / west wall) | -12, 64 and -98, 70 |
-| Server Farm (corridor wall / north wall) | 12, 64 and 64, 76 |
-| Control Room (corridor wall / south wall) | 12, 20 and 90, -8 |
-| Main Hall (south / north wall) | -70, -28 and 30, -12 |
-| Central Corridor | -8, 34 |
-| Back Corridor | 30, 88 |
-| Power Nexus | -38, 100 |
+| First solo night | Find the checkpoint and elevator during prep. Three stations activate. A task miss loses one locked stage and draws the SENTINEL. |
+| Co-op at one terminal | Only one player calibrates at a time. Leave, die, or move beyond reach and another player can continue from the saved stages. Walk behind a wall and confirm the session cancels. |
+| First-person viewing | In **Server & Clients**, look directly at the SENTINEL, aim above it, break sight behind a wall, and hide in a pod. One unobstructed living crew member can hold it. A hidden player cannot. |
+| Audio and decoys | Walk and then sprint behind a nearby wall with the SENTINEL out of sight. It investigates the sprint. Use a decoy down a clear alternative route. Confirm that an obstructed throw retains the charge and a fault alarm outranks the decoy. |
+| Blackout | Finish the last task during a random blackout. Main lights stay out for all of extraction and reset on the next prep. |
+| Elevator | Send one player in while the other stays outside. The countdown continues. Only the player inside gets escape credit. Try a late join, a disconnect, a simultaneous wipe, and a full timeout. |
+| Persistence | In a published test place with Studio DataStore access and `EnableStudioStats` enabled, finish a terminal and extract, then rejoin. Verify that totals and Best Night are retained. |
+| Device and motion settings | Check the calibration controls on keyboard, gamepad, and touch. Enable Roblox Reduce Motion and confirm the jumpscare, target warning, and calibration feedback remain readable. [Roblox accessibility guidance](https://create.roblox.com/docs/production/publishing/accessibility) |
 
-### Room dressing (all code-built, still zero assets)
+## Tuning
 
-- **Bio Lab** — white lab benches with analyzers, three glowing specimen tanks, the cold vault with a lit glass front, and the faintly glowing containment leak the task refers to
-- **Reactor Core** — coolant tanks with glow bands, the reactor housing with hot orange core slits and a heat light, overhead coolant pipe runs
-- **Server Farm** — rack banks with LED strips (every third runs amber-hot), a freestanding rack aisle, sealed supply pods
-- **Control Room** — operator desks with dimly glowing monitors (they stay lit through blackouts — emergency consoles), glass dividers, the mainframe stack, the archive wall, and a wall monitor reading `HELIOS-7 // NIGHT CYCLE // SENTINEL ACTIVE`
-- **Power Nexus** — switchgear cabinets with breaker-indicator LED rows flanking the task terminal
-- **Main Hall / Atrium** — REFUEL dispensers and benches for cover, the security desk with a holo screen, glass display columns, the scanner gate
+Start by watching people run Night 1 without coaching. Record whether they recognize the target-lock cue, find the elevator with the lights out, and understand that a decoy competes with sprint noise. Revise room readability before changing the chase speeds. Test Night 5 separately with a two-player crew and time the longest route from a terminal to the elevator.
 
-### SENTINEL patrol waypoints (17, walked as an ordered loop)
+The first night starts with three terminals for one or two players. Campaign nights ramp up through Night 5. Overtime caps task burden, chase speed, calibration difficulty, and blackout frequency at that level. The SENTINEL walks at 19–23 studs per second before temporary increases, capped at 23.5. Crew members walk at 16 and sprint at 24. A full stamina bar allows about five seconds of movement at sprint speed.
 
-Main hall center → west → bio lab (2) → reactor (2) → back corridor west → **power nexus** → back corridor east → server farm (2) → control room (2) → main hall east → central corridor (3). Exact coordinates in `WAYPOINTS` in MapBuilder. The SENTINEL spawns/resets in the Power Nexus (-25, 102) — the far end of the map from the atrium.
-
-Atmosphere (all set up by the project file + MapBuilder): `Lighting.Technology = Future`, midnight ClockTime, cold blue Ambient, Atmosphere fog (Density 0.35), mild desaturation tuned so the neon accents still read, ~50 recessed cool-white ceiling panels (30% flicker), 15 red emergency lights that only ignite during blackouts.
-
-## 4. Systems (all scripted in `src/`)
-
-| System | Script | Where it goes |
-|---|---|---|
-| **Map/SENTINEL generator** | MapBuilder.server.lua | ServerScriptService |
-| Night/phase state machine | GameManager.server.lua | ServerScriptService |
-| Entity AI (freeze-when-seen + pathfinding + noise + state colors) | EntityAI.server.lua | ServerScriptService |
-| Player tech suits + name tags | PlayerSuit.server.lua | ServerScriptService |
-| Sprint + stamina (server-authoritative) | SprintService.server.lua | ServerScriptService |
-| Shared flashlight beam | FlashlightServer.server.lua | ServerScriptService |
-| Tasks (random per-night activation) | TaskStation.server.lua | ServerScriptService |
-| Maintenance pods (hiding) | HidingSpot.server.lua | ServerScriptService |
-| Blackouts + escape power cut | NightEvents.server.lua | ServerScriptService |
-| Flickering lights | LightFlicker.server.lua | ServerScriptService |
-| Persistent stats + lobby leaderboard | StatsService.server.lua | ServerScriptService |
-| Game passes + Skip Night product | Monetization.server.lua | ServerScriptService |
-| Sprint input | Sprint.client.lua | StarterPlayerScripts |
-| Flashlight beam + battery | Flashlight.client.lua | StarterPlayerScripts |
-| HUD (banner/stamina/battery/screens) | HUD.client.lua | StarterPlayerScripts |
-| Proximity dread FX | EntitySense.client.lua | StarterPlayerScripts |
-| Jumpscare + death | Jumpscare.client.lua | StarterPlayerScripts |
-
-## 5. Studio Setup
-
-1. Roblox Studio → New (any template) → File > Publish to Roblox
-2. Game Settings → genre Horror, complete the age guidelines questionnaire ("mild fear" tier keeps you available to more players)
-3. Sync with Rojo (`rojo serve` + plugin) — or copy the scripts per the README
-4. Press Play. MapBuilder deletes stray SpawnLocations, builds the facility, tags everything (`TaskStation`, `HidingSpot`, `FlickerLight`), and constructs the SENTINEL rig — a tall hovering security machine: gunmetal chassis, full-width visor, exposed reactor core, hover glow, claw arms, and a slow-blinking red antenna beacon. It glides on Humanoid HipHeight, so no animations are needed, and its visor/core recolor live with its AI state. PlayerSuit meanwhile dresses every spawning player in the night-shift tech suit. Replace either with fancier models later; gameplay first.
-
-## 6. The SENTINEL AI (the heart of the game)
-
-States: **Patrol → Investigate → Hunt → Frozen → Attack**
-
-The machine telegraphs its state through its visor, chest core, and head glow (EntityAI recolors them live, and mirrors the state as an attribute on the Entity model):
-
-| Color | Meaning |
-|---|---|
-| Cyan | Patrol — walking its loop |
-| Amber | Investigate — heading to a noise |
-| Red | **Hunt — it has you** |
-| White | Frozen — being observed right now |
-
-- **Patrol:** walks the ordered waypoint loop through every room
-- **Investigate:** `_G.EntityNoise(pos)` lures it — task completions call this, so finishing a task means *it is coming to that room*. Move or hide.
-- **Detection:** nearest un-hidden living player within `40 + night*10` studs → Hunt (night capped at 5 here, so Overtime keeps night-5 senses)
-- **Frozen:** checked server-side at 10Hz from every living player's head direction + raycast line of sight (exploit-proof, no client trust). Seen = WalkSpeed 0, instantly.
-- **Hunt:** pathfinds in short bursts (re-pathing constantly) so it tracks moving players
-- **Attack:** within 4.5 studs → jumpscare → kill → it relocates to the waypoint farthest from the survivors instead of camping the corpse
-- Stuck for 4s → auto-nudge to the nearest waypoint, so a pathing failure never bricks a round
-
-### Speed tuning (the contract that makes chases fair)
-
-| Actor | Speed |
-|---|---|
-| Player walk | 16 |
-| Entity, night 1–5 | 19, 20, 21, 22, 23 |
-| Entity during ESCAPE | +1 (capped 23.5) |
-| Player sprint | 24 (+50%) |
-
-The entity **always** catches walkers and **never** outruns a sprinter — stamina is the resource that decides who wins. Sprint: 100 stamina, drains 20/s (~5s burst), regens 14/s after a 1.2s delay; hitting 0 = winded until 25. The server owns WalkSpeed and stamina (`SprintService`), so speed exploits don't work through this path.
-
-## 7. Monetization (scaffolding is IN — paste ids to enable)
-
-`Monetization.server.lua` ships with all three launch products wired and disabled (ids = 0). Create each on Creator Hub, paste its id at the top of the script:
-
-- **Revive pass** (Game Pass, ~99 R$): one free revive per night — the owner gets back up where they died, a beat after the jumpscare. `REVIVE_PASS_ID`
-- **2x Battery pass** (Game Pass, ~149 R$): halves flashlight drain via the `BatteryX2` player attribute. `BATTERY_PASS_ID`
-- **Skip Night** (Developer Product, ~75 R$, consumable): calls `_G.SkipNight()` — completes the task phase, the escape run still has to be survived. Prompt it from your shop UI with `MarketplaceService:PromptProductPurchase`. `SKIP_NIGHT_PRODUCT_ID`
-
-Still on the roadmap: flashlight skins/trails (cosmetic passes, 50–200 R$) and cosmetic ranks for the Overtime leaderboard crowd — the **LONGEST SHIFTS** board (StatsService) is the retention hook they hang off.
-
-Never sell "monster can't kill you" — kills the game's soul and reviews.
-
-## 8. Launch & Growth
-
-1. Playtest with friends → watch them, note where they get lost or bored
-2. Icon + thumbnail: dark, single entity face, high contrast — A/B test two versions
-3. Title format that works in the genre: short + brackets, e.g. **"NIGHT SHIFT [HORROR]"**
-4. Post clips of the freeze mechanic and escape-phase chases on TikTok/Shorts
-5. First update within 2 weeks of launch (new night, new SENTINEL variant) — the algorithm rewards updated games
-6. Enable Roblox's paid ads only after organic retention (D1 > 15%) looks decent — otherwise you burn Robux on a leaky bucket
-
-## 9. Build Order (realistic solo timeline)
-
-- **Done in this kit:** full HELIOS-7 facility art pass (themed rooms, door signs, guide strips, terminals, pods) + lighting/atmosphere, SENTINEL rig with live state colors, player tech suits + name tags, entity AI + freeze mechanic + search/prowl state + light-killing aura, skill-check calibration tasks with fault klaxons, sprint/stamina, flashlight, round loop, nights 1–5 scaling, blackouts, TARGET LOCK sting + HUD static dropouts, visor jumpscare, HUD, Overtime endless mode, persistent stats + lobby leaderboard, monetization scaffolding (revive / 2x battery / skip night)
-- **Week 1:** playtest + tune (entity speeds, stamina, task counts — all constants at the top of each script)
-- **Week 2:** replace placeholder audio slots with owned assets; upgrade the entity model + add animations
-- **Week 3:** polish rooms with real meshes/decals, add more STATIONS/LOCKERS entries
-- **Week 4–5:** playtesting, monetization, icon/thumbnail, publish
-
-## 10. Free Resources
-
-- Kenney.nl + Roblox Creator Store for props/sounds (filter audio by "verified")
-- Plugins: Rig Builder (built-in), Tag Editor (built-in), F3X for building, Atmos for lighting presets
-- Creator docs: create.roblox.com/docs — especially PathfindingService, CollectionService, ProximityPrompt
+The optional revive and battery passes are off in source. The original Skip Night product flow is retired because it could consume a purchase after the task phase ended. Co-op progression and the leaderboard work without a purchase. [Roblox’s purchase receipt guidance](https://create.roblox.com/docs/cloud-services/data-stores/player-data-purchasing)

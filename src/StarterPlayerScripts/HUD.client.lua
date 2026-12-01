@@ -1,18 +1,11 @@
---[[
-	HUD (LocalScript -> StarterPlayerScripts)
-	All the on-screen state:
-	  - night banner + current objective (from Remotes/NightChanged)
-	  - stamina bar (Player "Stamina"/"Exhausted" attributes, server-set)
-	  - flashlight battery bar (LocalPlayer "Battery" attribute, client-set)
-	  - POWER FAILURE warning (workspace "Blackout" attribute)
-	  - win / fail screens, first-join controls hint
-]]
-
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
-local NightChanged = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("NightChanged")
+local Rules = require(ReplicatedStorage:WaitForChild("GameRules"))
 local player = Players.LocalPlayer
 
 local COLOR_RED = Color3.fromRGB(220, 60, 60)
@@ -36,8 +29,8 @@ local gui = mk("ScreenGui", { Name = "NightShiftHUD", ResetOnSpawn = false, Igno
 -- ------------------------------ top banner --------------------------------
 
 local banner = mk("TextLabel", {
-	Size = UDim2.fromScale(0.5, 0.065),
-	Position = UDim2.fromScale(0.25, 0.03),
+	Size = UDim2.fromScale(0.75, 0.065),
+	Position = UDim2.fromScale(0.125, 0.03),
 	BackgroundColor3 = Color3.new(0, 0, 0),
 	BackgroundTransparency = 0.45,
 	Font = Enum.Font.Creepster,
@@ -48,19 +41,21 @@ local banner = mk("TextLabel", {
 mk("UICorner", { CornerRadius = UDim.new(0, 6) }, banner)
 
 local objective = mk("TextLabel", {
-	Size = UDim2.fromScale(0.5, 0.03),
-	Position = UDim2.fromScale(0.25, 0.1),
+	Size = UDim2.fromScale(0.88, 0.056),
+	Position = UDim2.fromScale(0.06, 0.1),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	TextScaled = true,
+	TextWrapped = true,
 	TextColor3 = Color3.fromRGB(200, 200, 205),
 	TextStrokeTransparency = 0.6,
 	Text = "",
 }, gui)
+mk("UITextSizeConstraint", { MinTextSize = 12, MaxTextSize = 20 }, objective)
 
 local blackoutWarning = mk("TextLabel", {
 	Size = UDim2.fromScale(0.5, 0.035),
-	Position = UDim2.fromScale(0.25, 0.14),
+	Position = UDim2.fromScale(0.25, 0.165),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
 	TextScaled = true,
@@ -72,12 +67,14 @@ local blackoutWarning = mk("TextLabel", {
 -- ----------------------------- stamina bar --------------------------------
 
 local staminaBg = mk("Frame", {
-	Size = UDim2.fromOffset(320, 14),
-	Position = UDim2.new(0.5, -160, 1, -64),
+	AnchorPoint = Vector2.new(0.5, 1),
+	Size = UDim2.new(0.44, 0, 0, 12),
+	Position = UDim2.new(0.5, 0, 1, -42),
 	BackgroundColor3 = Color3.new(0, 0, 0),
 	BackgroundTransparency = 0.45,
 	BorderSizePixel = 0,
 }, gui)
+mk("UISizeConstraint", { MaxSize = Vector2.new(320, 12) }, staminaBg)
 mk("UICorner", { CornerRadius = UDim.new(0, 7) }, staminaBg)
 local staminaFill = mk("Frame", {
 	Size = UDim2.fromScale(1, 1),
@@ -90,17 +87,17 @@ mk("UICorner", { CornerRadius = UDim.new(0, 7) }, staminaFill)
 
 local batteryLabel = mk("TextLabel", {
 	Size = UDim2.fromOffset(150, 14),
-	Position = UDim2.new(1, -170, 1, -92),
+	Position = UDim2.new(0, 22, 1, -99),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	TextScaled = true,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	TextColor3 = Color3.fromRGB(190, 190, 195),
-	Text = "FLASHLIGHT [F]",
+	Text = "FLASHLIGHT",
 }, gui)
 local batteryBg = mk("Frame", {
 	Size = UDim2.fromOffset(150, 10),
-	Position = UDim2.new(1, -170, 1, -74),
+	Position = UDim2.new(0, 22, 1, -80),
 	BackgroundColor3 = Color3.new(0, 0, 0),
 	BackgroundTransparency = 0.45,
 	BorderSizePixel = 0,
@@ -112,6 +109,17 @@ local batteryFill = mk("Frame", {
 	BorderSizePixel = 0,
 }, batteryBg)
 mk("UICorner", { CornerRadius = UDim.new(0, 5) }, batteryFill)
+
+local decoyLabel = mk("TextLabel", {
+	Size = UDim2.fromOffset(190, 15),
+	Position = UDim2.new(0, 22, 1, -64),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextColor3 = COLOR_BATTERY,
+	Text = "",
+}, gui)
 
 -- ------------------------------ win overlay -------------------------------
 
@@ -129,15 +137,16 @@ mk("TextLabel", {
 	Font = Enum.Font.Creepster,
 	TextScaled = true,
 	TextColor3 = COLOR_GREEN,
-	Text = "YOU SURVIVED ALL 5 NIGHTS",
+	Text = "THE CREW SURVIVED THE SHIFT",
 	ZIndex = 51,
 }, winOverlay)
 mk("TextLabel", {
-	Size = UDim2.fromScale(1, 0.04),
-	Position = UDim2.fromScale(0, 0.52),
+	Size = UDim2.fromScale(0.86, 0.06),
+	Position = UDim2.fromScale(0.07, 0.52),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	TextScaled = true,
+	TextWrapped = true,
 	TextColor3 = Color3.fromRGB(200, 200, 205),
 	Text = "The shift is over... but the doors won't open. OVERTIME begins.",
 	ZIndex = 51,
@@ -153,60 +162,105 @@ local hint = mk("TextLabel", {
 	TextScaled = true,
 	TextColor3 = Color3.fromRGB(170, 170, 175),
 	TextStrokeTransparency = 0.6,
-	Text = "SHIFT — sprint      F — flashlight      E — terminals & pods      E / CLICK — lock skill checks",
+	TextWrapped = true,
+	Text = "",
 }, gui)
-task.delay(14, function()
-	for i = 1, 20 do
-		hint.TextTransparency = i / 20
-		hint.TextStrokeTransparency = 0.6 + (i / 20) * 0.4
-		task.wait(0.05)
-	end
-	hint.Visible = false
-end)
 
 -- ------------------------------ state wiring ------------------------------
 
-NightChanged.OnClientEvent:Connect(function(night, tasksLeft, phase)
+local state = { phase = "WAITING", night = 1, remaining = 0, endsAt = 0, extracted = 0 }
+local displayedSecond
+local function renderRound()
+	local phase, night = state.phase, state.night
+	local role = player:GetAttribute("RoundRole")
+	local seconds = math.max(0, math.ceil(state.endsAt - workspace:GetServerTimeNow()))
+	displayedSecond = seconds
 	winOverlay.Visible = phase == "WON"
-	local overtime = night > 5 -- endless nights after the shift is "won"
-	local nightLabel = overtime and ("OVERTIME — NIGHT %d"):format(night) or ("NIGHT %d"):format(night)
+	hint.Visible = phase == "PREP" and night == 1
+	local overtime = night > Rules.StandardNights
+	local nightLabel = if overtime then ("OVERTIME • NIGHT %d"):format(night) else ("NIGHT %d"):format(night)
+	banner.TextColor3 = COLOR_RED
+	decoyLabel.Visible = (phase == "TASKS" or phase == "ESCAPE") and role == "Crew"
+	local input = UserInputService.PreferredInput
+	local decoyKey = if input == Enum.PreferredInput.Touch then "" elseif input == Enum.PreferredInput.Gamepad then " [D-PAD ↑]" else " [G]"
+	decoyLabel.Text = if player:GetAttribute("DecoyAimHint") then "AIM AT A CLEAR ROUTE"
+		elseif player:GetAttribute("DecoyReady") then "DECOY READY" .. decoyKey else "DECOY SPENT"
+	decoyLabel.TextColor3 = if player:GetAttribute("DecoyReady") then COLOR_BATTERY else Color3.fromRGB(165, 165, 170)
+	batteryLabel.Text = if input == Enum.PreferredInput.Touch then "FLASHLIGHT"
+		elseif input == Enum.PreferredInput.Gamepad then "FLASHLIGHT [Y]" else "FLASHLIGHT [F]"
+	hint.Text = if input == Enum.PreferredInput.Touch then "RUN to sprint  •  LIGHT to see  •  Tap prompts to interact"
+		elseif input == Enum.PreferredInput.Gamepad then "L3 Sprint  •  Y Light  •  X Interact  •  D-pad ↑ Decoy"
+		else "SHIFT Sprint  •  F Light  •  E Interact  •  G Decoy"
 	if phase == "PREP" then
-		banner.TextColor3 = COLOR_RED
-		banner.Text = nightLabel
-		objective.Text = overtime and "The doors never opened. It knows you stayed."
-			or "The shift starts soon. Learn the rooms."
+		banner.Text = ("%s  •  %02d"):format(nightLabel, seconds)
+		objective.Text = if seconds == 0 then "Waiting for the crew to spawn."
+			elseif overtime then "The doors never opened. It knows you stayed."
+			else "Learn the route back to the elevator. Sprinting gives away your position."
 	elseif phase == "TASKS" then
-		banner.TextColor3 = COLOR_RED
-		banner.Text = ("%s  —  TASKS LEFT: %d"):format(nightLabel, tasksLeft)
-		objective.Text = "Calibrate the red terminals — a missed check calls IT. Eyes on the SENTINEL freeze it."
+		banner.Text = ("%s  •  %d TERMINALS LEFT"):format(nightLabel, state.remaining)
+		objective.Text = if role == "Down" then "You're down. Hold on while the crew keeps the shift alive."
+			elseif role ~= "Crew" then "Getting you to the checkpoint…"
+			else "Calibrate the red terminals. Keep eyes on the SENTINEL to hold it in place."
 	elseif phase == "ESCAPE" then
 		banner.TextColor3 = COLOR_GREEN
-		banner.Text = "GET TO THE ELEVATOR"
-		objective.Text = "The power is dead. It knows. Run."
+		banner.Text = ("ELEVATOR  •  %02d"):format(seconds)
+		objective.Text = if role == "Extracted" then ("You're clear. %d crew extracted."):format(state.extracted)
+			elseif role == "Down" then "You're down. The rest of the crew can still make it."
+			elseif role ~= "Crew" then "Extraction in progress. You join on the next night."
+			else ("Get inside the elevator before it closes. %d crew extracted."):format(state.extracted)
 	elseif phase == "FAILED" then
-		banner.TextColor3 = COLOR_RED
-		if overtime then
-			banner.Text = "THE SHIFT IS FINALLY OVER"
-			objective.Text = ("You lasted until night %d. A new shift begins..."):format(night)
-		else
-			banner.Text = "THE NIGHT CLAIMED EVERYONE"
-			objective.Text = ("Night %d restarts..."):format(night)
-		end
+		banner.Text = "NO ONE MADE IT OUT"
+		objective.Text = if overtime then ("Overtime ended on Night %d. New shift in %ds."):format(night, seconds)
+			else ("Night %d restarts in %ds."):format(night, seconds)
+	elseif phase == "CLEARED" then
+		banner.TextColor3 = COLOR_GREEN
+		banner.Text = "ELEVATOR SEALED"
+		objective.Text = if role == "Extracted" then ("You made it out. %d crew extracted."):format(state.extracted)
+			else ("%d crew extracted. Next night starts in %ds."):format(state.extracted, seconds)
 	elseif phase == "WON" then
 		banner.TextColor3 = COLOR_GREEN
 		banner.Text = "NIGHT SHIFT"
 		objective.Text = ""
+	elseif phase == "SETUP" then
+		banner.Text = "FACILITY OFFLINE"
+		objective.Text = "The place is missing required setup. See the Studio server Output."
+	else
+		banner.Text = "NIGHT SHIFT"
+		objective.Text = "Waiting for the crew."
 	end
-end)
+end
 
-workspace:GetAttributeChangedSignal("Blackout"):Connect(function()
+local function readRound()
+	local snapshot = workspace:GetAttribute("RoundState")
+	if snapshot then
+		local ok, decoded = pcall(HttpService.JSONDecode, HttpService, snapshot)
+		if ok then
+			state = decoded
+		end
+	end
+	renderRound()
+end
+
+local function showBlackout()
 	blackoutWarning.Visible = workspace:GetAttribute("Blackout") == true
-end)
+end
+
+workspace:GetAttributeChangedSignal("RoundState"):Connect(readRound)
+workspace:GetAttributeChangedSignal("Blackout"):Connect(showBlackout)
+player:GetAttributeChangedSignal("RoundRole"):Connect(renderRound)
+player:GetAttributeChangedSignal("DecoyReady"):Connect(renderRound)
+player:GetAttributeChangedSignal("DecoyAimHint"):Connect(renderRound)
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(renderRound)
+readRound()
+showBlackout()
 
 -- smooth bars
 local shownStamina, shownBattery = 1, 1
 RunService.RenderStepped:Connect(function(dt)
-	local alpha = 1 - 0.5 ^ (dt * 12)
+	if state.endsAt > 0 and math.max(0, math.ceil(state.endsAt - workspace:GetServerTimeNow())) ~= displayedSecond then
+		renderRound()
+	end
+	local alpha = if GuiService.ReducedMotionEnabled then 1 else 1 - 0.5 ^ (dt * 12)
 
 	local stamina = (player:GetAttribute("Stamina") or 100) / 100
 	shownStamina += (stamina - shownStamina) * alpha

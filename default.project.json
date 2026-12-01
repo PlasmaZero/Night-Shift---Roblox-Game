@@ -4,12 +4,15 @@
     "$className": "DataModel",
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
+      "$ignoreUnknownInstances": true,
+      "GameRules": { "$path": "src/ReplicatedStorage/GameRules.lua" },
       "Remotes": {
         "$className": "Folder",
         "TaskUpdate": { "$className": "RemoteEvent" },
         "Jumpscare": { "$className": "RemoteEvent" },
         "EntityAlert": { "$className": "RemoteEvent" },
-        "NightChanged": { "$className": "RemoteEvent" },
+        "LookDirection": { "$className": "UnreliableRemoteEvent" },
+        "DecoyRequest": { "$className": "RemoteEvent" },
         "FlashlightToggle": { "$className": "RemoteEvent" },
         "SprintRequest": { "$className": "RemoteEvent" }
       },
@@ -17,14 +20,9 @@
         "$className": "Folder"
       }
     },
-    "Lighting": {
-      "$className": "Lighting",
-      "$properties": {
-        "Technology": "Future"
-      }
-    },
     "ServerScriptService": {
       "$className": "ServerScriptService",
+      "$ignoreUnknownInstances": true,
       "$path": "src/ServerScriptService"
     },
     "StarterPlayer": {
@@ -36,6 +34,7 @@
       },
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
+        "$ignoreUnknownInstances": true,
         "$path": "src/StarterPlayerScripts"
       }
     }

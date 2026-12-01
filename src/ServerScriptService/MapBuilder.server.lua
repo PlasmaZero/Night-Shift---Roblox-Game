@@ -1,9 +1,9 @@
 --[[
 	MapBuilder (Script -> ServerScriptService)
-	Builds the ENTIRE one-level HELIOS-7 research facility in code at server
+	Builds the one-level HELIOS-7 prototype in an empty place at server
 	start: floors, walls (with door cutouts), ceilings, light panels, props,
 	hiding pods, task terminals, patrol waypoints, the exit elevator, the
-	spawn pad, and the SENTINEL rig. No manual Studio building or tagging.
+	spawn pad, and the SENTINEL rig.
 
 	FLOOR PLAN (top-down, +Z is "north", 1 unit = 1 stud)
 
@@ -43,6 +43,17 @@
 
 local Lighting = game:GetService("Lighting")
 local CollectionService = game:GetService("CollectionService")
+
+-- An authored or partially assembled place takes precedence over the prototype.
+local worldNames = { "Facility", "Waypoints", "Entity", "NightShiftSpawn", "ExitZone", "EntitySpawn" }
+local studioWorld = workspace:GetAttribute("UseStudioWorld") == true
+for _, name in worldNames do
+	studioWorld = studioWorld or workspace:FindFirstChild(name) ~= nil
+end
+if studioWorld then
+	workspace:SetAttribute("WorldSource", "Studio")
+	return
+end
 
 -- =============================== CONSTANTS =================================
 
@@ -229,7 +240,7 @@ local function ceilingFixture(x, z)
 		Enum.Material.Neon,
 		"LightPanel"
 	)
-	-- bezel lives in Structure: NightEvents/LightFlicker only touch the Lights folder
+	-- The bezel lives outside the Lights folder so it stays metal during a power cut.
 	part(
 		folders.Structure,
 		Vector3.new(4.6, 0.2, 2.0),
@@ -918,8 +929,7 @@ doorSign(0, -29.42, "posZ", "ATRIUM // EXIT")
 doorSign(0, -30.58, "negZ", "MAIN HALL")
 
 -- ========================= LIGHTING & ATMOSPHERE ===========================
--- (Lighting.Technology can't be set at runtime — the Rojo project/BuildGuide
--- sets it to Future; everything scriptable is handled here.)
+-- Ambient settings for the generated prototype.
 
 local function setupLighting()
 	pcall(function()
@@ -963,33 +973,17 @@ end
 
 -- ================================ ASSEMBLE =================================
 
--- clear any previous build (Rojo re-syncs / Studio re-runs)
-for _, name in { "Facility", "Waypoints", "Entity", "NightShiftSpawn", "ExitZone", "EntitySpawn" } do
-	local old = workspace:FindFirstChild(name)
-	if old then
-		old:Destroy()
-	end
-end
--- stray spawns (e.g. the template baseplate's) would drop players outside the map
-for _, inst in workspace:GetDescendants() do
-	if inst:IsA("SpawnLocation") then
-		inst:Destroy()
-	end
-end
-
 spawnPad.Name = "NightShiftSpawn"
 spawnPad.Parent = workspace
 facility.Parent = workspace
 waypointFolder.Parent = workspace
-exitZone.Parent = workspace -- root-level: GameManager does workspace:WaitForChild("ExitZone")
+exitZone.Parent = workspace
 entitySpawn.Parent = workspace
 
 local entity = buildEntity()
 entity.Parent = workspace
-pcall(function()
-	entity.PrimaryPart:SetNetworkOwner(nil) -- server drives the entity, no client stutter
-end)
 
 setupLighting()
+workspace:SetAttribute("WorldSource", "Prototype")
 
 print(("[MapBuilder] HELIOS-7 built: %d areas, %d hiding pods, %d task terminals, %d waypoints"):format(#ROOMS, #LOCKERS, #STATIONS, #WAYPOINTS))

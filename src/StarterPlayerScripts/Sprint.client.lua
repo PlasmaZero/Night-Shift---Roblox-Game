@@ -20,6 +20,6 @@ local function onSprintAction(_, inputState)
 	return Enum.ContextActionResult.Pass -- don't swallow movement input
 end
 
-ContextActionService:BindAction("NightShiftSprint", onSprintAction, true, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift)
+ContextActionService:BindAction("NightShiftSprint", onSprintAction, true, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL3)
 ContextActionService:SetTitle("NightShiftSprint", "RUN")
-ContextActionService:SetPosition("NightShiftSprint", UDim2.new(1, -170, 1, -140))
+ContextActionService:SetPosition("NightShiftSprint", UDim2.new(1, -165, 1, -132))

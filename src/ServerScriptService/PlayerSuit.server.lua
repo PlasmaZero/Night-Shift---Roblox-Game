@@ -17,6 +17,12 @@
 ]]
 
 local Players = game:GetService("Players")
+local World = require(script.Parent.World)
+
+local world = World.Get()
+if not world or not world.prototype then
+	return
+end
 
 local SUIT_COLOR = Color3.fromRGB(44, 50, 62)
 local SUIT_TRIM = Color3.fromRGB(26, 30, 40)
@@ -63,6 +69,9 @@ local function dress(player, char)
 	local humanoid = char:WaitForChild("Humanoid", 10)
 	local head = char:WaitForChild("Head", 10)
 	if not humanoid or not head or not char.Parent then
+		return
+	end
+	if char:FindFirstChild("SuitHelmet") then
 		return
 	end
 	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") -- R15 / R6
@@ -112,10 +121,6 @@ local function dress(player, char)
 		end
 	end)
 	applyColors()
-
-	if char:FindFirstChild("SuitHelmet") then
-		return -- gear already fitted (re-dress calls only refresh colors)
-	end
 
 	-- helmet shell + visor strip
 	local shell = weldGear(char, head, head.Size + Vector3.new(0.25, 0.2, 0.25), head.CFrame, SUIT_TRIM, Enum.Material.Metal, "SuitHelmet")
@@ -186,9 +191,6 @@ end
 local function watchPlayer(player)
 	player.CharacterAdded:Connect(function(char)
 		task.spawn(dress, player, char)
-	end)
-	player.CharacterAppearanceLoaded:Connect(function(char)
-		task.spawn(dress, player, char) -- refresh colors after the avatar loads over us
 	end)
 	if player.Character then
 		task.spawn(dress, player, player.Character)

@@ -5,13 +5,15 @@
 	crosses the cyan lock zone. This script is presentation + input only —
 	the SERVER owns all the timing, so spoofing the UI earns nothing.
 
-	Remote protocol: see the header of TaskStation.server.lua.
+	The server sends the start time on Roblox's shared server clock.
 ]]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ContextActionService = game:GetService("ContextActionService")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
 
 local TaskUpdate = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("TaskUpdate")
 local player = Players.LocalPlayer
@@ -44,11 +46,12 @@ local faultWash = mk("Frame", {
 local container = mk("Frame", {
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.fromScale(0.5, 0.82),
-	Size = UDim2.fromOffset(460, 116),
+	Size = UDim2.new(0.86, 0, 0, 142),
 	BackgroundTransparency = 1,
 	Visible = false,
 	ZIndex = 10,
 }, gui)
+mk("UISizeConstraint", { MaxSize = Vector2.new(460, 142) }, container)
 
 local title = mk("TextLabel", {
 	Size = UDim2.new(1, 0, 0, 22),
@@ -138,9 +141,22 @@ local faultSound = mk("Sound", { SoundId = "rbxasset://sounds/electronicpingshor
 
 -- ------------------------------ input & state ------------------------------
 
-local check = nil -- {start, duration} while a needle is sweeping
-local sessionActive = false -- true from "begin" until "done"/"cancel"
-local pressed = false
+local leaveButton = mk("TextButton", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 112),
+	Size = UDim2.fromOffset(112, 30),
+	BackgroundColor3 = Color3.fromRGB(22, 29, 38),
+	Font = Enum.Font.Gotham,
+	TextSize = 15,
+	TextColor3 = COLOR_TEXT,
+	Text = "Leave",
+	Visible = false,
+	ZIndex = 15,
+}, container)
+mk("UICorner", { CornerRadius = UDim.new(0, 5) }, leaveButton)
+
+local check, sessionId
+local completion = 0
 local faultAlpha = 0 -- drives the red wash + container shake
 local boundInput = false
 
@@ -148,13 +164,29 @@ local function onPress(_, inputState)
 	if inputState ~= Enum.UserInputState.Begin then
 		return Enum.ContextActionResult.Pass
 	end
-	if check and not pressed then
-		pressed = true
-		TaskUpdate:FireServer("press")
-		status.Text = "..."
+	local now = workspace:GetServerTimeNow()
+	if check and not check.pressedAt and now >= check.startsAt and now <= check.startsAt + check.duration then
+		check.pressedAt = now
+		TaskUpdate:FireServer("press", sessionId, check.id)
+		status.Text = "CHECKING…"
 	end
-	return Enum.ContextActionResult.Sink -- keep E away from nearby pods mid-sequence
+	return Enum.ContextActionResult.Sink
 end
+
+local function leave()
+	if sessionId then
+		TaskUpdate:FireServer("leave", sessionId)
+	end
+end
+
+local function onLeave(_, inputState)
+	if inputState == Enum.UserInputState.Begin then
+		leave()
+	end
+	return Enum.ContextActionResult.Sink
+end
+
+leaveButton.Activated:Connect(leave)
 
 local function bindInput()
 	if boundInput then
@@ -172,19 +204,23 @@ local function bindInput()
 	)
 	ContextActionService:SetTitle("SkillCheckPress", "HIT")
 	ContextActionService:SetPosition("SkillCheckPress", UDim2.fromScale(0.72, 0.35))
+	ContextActionService:BindActionAtPriority("SkillCheckLeave", onLeave, false, 3000, Enum.KeyCode.Q, Enum.KeyCode.ButtonB)
 end
 
 local function unbindInput()
 	if boundInput then
 		boundInput = false
 		ContextActionService:UnbindAction("SkillCheckPress")
+		ContextActionService:UnbindAction("SkillCheckLeave")
 	end
 end
 
 local function hide()
 	check = nil
-	sessionActive = false
+	sessionId = nil
 	container.Visible = false
+	leaveButton.Visible = false
+	faultAlpha = 0
 	unbindInput()
 end
 
@@ -192,8 +228,11 @@ end
 
 TaskUpdate.OnClientEvent:Connect(function(action, data)
 	if action == "begin" then
-		sessionActive = true
+		completion += 1
+		sessionId = data.sessionId
+		check = nil
 		container.Visible = true
+		leaveButton.Visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch
 		title.Text = string.upper(data.name)
 		status.TextColor3 = COLOR_TEXT
 		status.Text = "CALIBRATING..."
@@ -202,16 +241,21 @@ TaskUpdate.OnClientEvent:Connect(function(action, data)
 		needle.Visible = false
 		barStroke.Color = COLOR_CYAN
 		bindInput()
-	elseif action == "check" then
-		check = { start = os.clock(), duration = data.duration }
-		pressed = false
+		return
+	end
+	if not sessionId or data.sessionId ~= sessionId then
+		return
+	end
+	if action == "check" then
+		check = { id = data.checkId, startsAt = data.startsAt, duration = data.duration, index = data.index, total = data.total }
 		zone.Position = UDim2.fromScale(data.zoneStart, 0)
 		zone.Size = UDim2.fromScale(data.zoneWidth, 1)
+		needle.Position = UDim2.new(0, 0, 0, -3)
 		zone.Visible = true
 		needle.Visible = true
 		barStroke.Color = COLOR_CYAN
 		status.TextColor3 = COLOR_TEXT
-		status.Text = ("SEQUENCE %d/%d — LOCK THE NEEDLE  [E / CLICK]"):format(data.index, data.total)
+		status.Text = "GET READY…"
 	elseif action == "hit" then
 		check = nil
 		zone.Visible = false
@@ -226,19 +270,21 @@ TaskUpdate.OnClientEvent:Connect(function(action, data)
 		setPips(data.done, data.total)
 		barStroke.Color = COLOR_RED
 		status.TextColor3 = COLOR_RED
-		status.Text = "!! CALIBRATION FAULT — IT HEARD THAT !!"
+		status.Text = "CALIBRATION FAULT • SENTINEL ALERTED"
 		faultAlpha = 1
 		faultSound:Play()
 	elseif action == "done" then
 		check = nil
-		sessionActive = false
+		sessionId = nil
+		leaveButton.Visible = false
 		zone.Visible = false
 		needle.Visible = false
 		status.TextColor3 = COLOR_GREEN
 		status.Text = "SYSTEM RESTORED"
 		unbindInput()
+		local finished = completion
 		task.delay(1.4, function()
-			if not sessionActive then -- a new "begin" may have arrived meanwhile
+			if finished == completion and not sessionId then
 				container.Visible = false
 			end
 		end)
@@ -247,19 +293,34 @@ TaskUpdate.OnClientEvent:Connect(function(action, data)
 	end
 end)
 
+player.CharacterRemoving:Connect(hide)
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+	leaveButton.Visible = sessionId ~= nil and UserInputService.PreferredInput == Enum.PreferredInput.Touch
+end)
+
 -- ------------------------------ animation ---------------------------------
 
 local basePos = container.Position
 RunService.RenderStepped:Connect(function(dt)
 	if check then
-		local frac = math.clamp((os.clock() - check.start) / check.duration, 0, 1)
+		local now = check.pressedAt or workspace:GetServerTimeNow()
+		local frac = math.clamp((now - check.startsAt) / check.duration, 0, 1)
 		needle.Position = UDim2.new(frac, 0, 0, -3)
+		if not check.started and now >= check.startsAt then
+			check.started = true
+			local input = UserInputService.PreferredInput
+			local label = if input == Enum.PreferredInput.Touch then "HIT"
+				elseif input == Enum.PreferredInput.Gamepad then "X" else "E / CLICK"
+			status.Text = ("%d/%d  •  LOCK [%s]"):format(check.index, check.total, label)
+		end
 	end
 
 	if faultAlpha > 0 then
 		faultAlpha = math.max(0, faultAlpha - dt / 0.9)
-		faultWash.BackgroundTransparency = 1 - faultAlpha * 0.45
-		container.Position = basePos + UDim2.fromOffset(math.random(-6, 6) * faultAlpha, math.random(-4, 4) * faultAlpha)
+		local reduced = GuiService.ReducedMotionEnabled
+		faultWash.BackgroundTransparency = 1 - faultAlpha * (if reduced then 0.1 else 0.28)
+		container.Position = if reduced then basePos
+			else basePos + UDim2.fromOffset(math.random(-3, 3) * faultAlpha, math.random(-2, 2) * faultAlpha)
 	else
 		faultWash.BackgroundTransparency = 1
 		container.Position = basePos
