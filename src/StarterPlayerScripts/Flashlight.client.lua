@@ -1,45 +1,22 @@
---[[
-	Flashlight (LocalScript -> StarterPlayerScripts)
-	F (or the on-screen LIGHT button) toggles a handheld flashlight. The beam
-	follows the first-person camera with a little lag/sway so it feels held,
-	not bolted on. Battery drains while on, recharges while off, and a dying
-	battery flickers.
-
-	The beam you see is client-side (it can pitch with your camera); the
-	toggle is mirrored to the server (Remotes/FlashlightToggle) so OTHER
-	players see a light on your character too (FlashlightServer.server.lua).
-
-	Battery is exposed on the LocalPlayer "Battery" attribute for the HUD.
-]]
-
 local ContextActionService = game:GetService("ContextActionService")
-local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
-local FlashlightToggle = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("FlashlightToggle")
+local flashlightToggle = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("FlashlightToggle")
 local player = Players.LocalPlayer
-local camera = workspace.CurrentCamera
+local camera
 
-local MAX_BATTERY = 100
-local DRAIN_PER_SEC = 4 -- ~25s of continuous light (halved by the 2x battery pass)
-local RECHARGE_PER_SEC = 6
-local LOW_BATTERY = 22 -- flicker threshold
-local MIN_TO_TURN_ON = 6
-
-local battery = MAX_BATTERY
-local on = false
-
--- parts under the Camera are local-only: nobody else sees this rig
-local lightPart = Instance.new("Part")
-lightPart.Name = "FlashlightBeamOrigin"
-lightPart.Size = Vector3.new(0.2, 0.2, 0.2)
-lightPart.Anchored = true
-lightPart.CanCollide = false
-lightPart.CanQuery = false
-lightPart.CanTouch = false
-lightPart.Transparency = 1
-lightPart.Parent = camera
+local origin = Instance.new("Part")
+origin.Name = "FlashlightBeamOrigin"
+origin.Size = Vector3.new(0.2, 0.2, 0.2)
+origin.Anchored = true
+origin.CanCollide = false
+origin.CanQuery = false
+origin.CanTouch = false
+origin.Transparency = 1
+origin.Parent = workspace
 
 local spot = Instance.new("SpotLight")
 spot.Face = Enum.NormalId.Front
@@ -48,65 +25,59 @@ spot.Range = 48
 spot.Brightness = 2.6
 spot.Shadows = true
 spot.Enabled = false
-spot.Parent = lightPart
+spot.Parent = origin
 
 local click = Instance.new("Sound")
-click.SoundId = "rbxasset://sounds/snap.mp3" -- built-in, no asset needed
+click.SoundId = "rbxasset://sounds/snap.mp3"
 click.Volume = 0.5
-click.Parent = lightPart
+click.Parent = origin
 
-local function setOn(value)
-	if on == value then
-		return
+player:GetAttributeChangedSignal("FlashlightOn"):Connect(function()
+	if player:GetAttribute("RoundRole") == "Crew" and origin.Parent then
+		click:Play()
 	end
-	on = value
-	click:Play()
-	FlashlightToggle:FireServer(on)
-end
-
-local function onToggleAction(_, inputState)
-	if inputState == Enum.UserInputState.Begin then
-		if not on and battery > MIN_TO_TURN_ON then
-			setOn(true)
-		else
-			setOn(false)
-		end
-	end
-	return Enum.ContextActionResult.Pass
-end
-
-ContextActionService:BindAction("NightShiftFlashlight", onToggleAction, true, Enum.KeyCode.F)
-ContextActionService:SetTitle("NightShiftFlashlight", "LIGHT")
-ContextActionService:SetPosition("NightShiftFlashlight", UDim2.new(1, -170, 1, -210))
-
--- a respawn replaces the character (and its head light) — re-sync the server
-player.CharacterAdded:Connect(function()
-	task.wait(0.5)
-	FlashlightToggle:FireServer(on)
 end)
 
-RunService.RenderStepped:Connect(function(dt)
-	-- handheld sway: chase the camera instead of welding to it
-	local target = camera.CFrame * CFrame.new(0.7, -0.6, 0) -- held low and to the right
-	local alpha = 1 - 0.5 ^ (dt * 14)
-	lightPart.CFrame = lightPart.CFrame:Lerp(target, alpha)
+local function toggle(_, inputState)
+	if inputState == Enum.UserInputState.Begin then
+		flashlightToggle:FireServer(player:GetAttribute("FlashlightOn") ~= true)
+	end
+	return Enum.ContextActionResult.Sink
+end
 
-	if on then
-		-- BatteryX2 is set by Monetization.server.lua for 2x-battery pass owners
-		local drain = player:GetAttribute("BatteryX2") and DRAIN_PER_SEC / 2 or DRAIN_PER_SEC
-		battery = math.max(0, battery - drain * dt)
-		if battery <= 0 then
-			setOn(false)
-		end
+local function updateControl()
+	if player:GetAttribute("RoundRole") == "Crew" then
+		ContextActionService:BindAction("NightShiftFlashlight", toggle, true, Enum.KeyCode.F, Enum.KeyCode.ButtonY)
+		ContextActionService:SetTitle("NightShiftFlashlight", "LIGHT")
+		ContextActionService:SetPosition("NightShiftFlashlight", UDim2.new(1, -165, 1, -205))
 	else
-		battery = math.min(MAX_BATTERY, battery + RECHARGE_PER_SEC * dt)
+		ContextActionService:UnbindAction("NightShiftFlashlight")
+	end
+end
+
+player:GetAttributeChangedSignal("RoundRole"):Connect(updateControl)
+updateControl()
+
+RunService:BindToRenderStep("NightShiftFlashlight", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	local current = workspace.CurrentCamera
+	if not current then
+		return
+	end
+	local target = current.CFrame * CFrame.new(0.7, -0.6, 0)
+	if current ~= camera then
+		camera = current
+		origin.CFrame = target
+	else
+		local alpha = if GuiService.ReducedMotionEnabled then 1 else 1 - 0.5 ^ (dt * 14)
+		origin.CFrame = origin.CFrame:Lerp(target, alpha)
 	end
 
-	local lit = on
-	if on and battery < LOW_BATTERY then
-		lit = math.random() > 0.18 -- dying-cell flicker
+	local character = player.Character
+	local head = character and character:FindFirstChild("Head")
+	local shared = head and head:FindFirstChild("SharedFlashlight")
+	if shared and shared.Brightness ~= 0 then
+		shared.Brightness = 0 -- teammates still see their copy of this light
 	end
-	spot.Enabled = lit
-
-	player:SetAttribute("Battery", math.floor(battery + 0.5))
+	spot.Enabled = player:GetAttribute("FlashlightOn") == true and player:GetAttribute("RoundRole") == "Crew"
+	spot.Brightness = 2.6 * math.clamp((player:GetAttribute("Battery") or 100) / 22, 0.28, 1)
 end)

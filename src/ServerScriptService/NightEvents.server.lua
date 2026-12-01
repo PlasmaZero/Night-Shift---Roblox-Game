@@ -1,78 +1,101 @@
---[[
-	NightEvents (Script -> ServerScriptService)
-	Facility power events that keep nights unpredictable:
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-	  - Random blackouts (night 2+): the main lights cut out for a few
-	    seconds and the red emergency lights kick in. Later nights black out
-	    longer and more often.
-	  - ESCAPE finale: the moment the last task completes, the power dies for
-	    the whole run back to the elevator — red light only.
+local World = require(script.Parent.World)
+local RoundState = require(script.Parent.RoundState)
+local Rules = require(ReplicatedStorage:WaitForChild("GameRules"))
 
-	Publishes workspace attribute "Blackout" (bool) — the HUD warns from it and
-	LightFlicker pauses during it.
+local world = World.Get()
+if not world then
+	return
+end
 
-	Reads workspace/Facility/Lights + workspace/Facility/EmergencyLights
-	(built by MapBuilder) and _G.GameState (GameManager).
-]]
-
-local FLICKER_SUPPRESS_ATTR = "Blackout"
-
-local facility = workspace:WaitForChild("Facility")
-local lightsFolder = facility:WaitForChild("Lights")
-local emergencyFolder = facility:WaitForChild("EmergencyLights")
-
-local function setBlackout(active)
-	workspace:SetAttribute(FLICKER_SUPPRESS_ATTR, active)
-	for _, fixture in lightsFolder:GetChildren() do
-		local light = fixture:FindFirstChildWhichIsA("Light")
-		if light then
-			light.Enabled = not active
-		end
-		fixture.Material = active and Enum.Material.SmoothPlastic or Enum.Material.Neon
+local rng = Random.new()
+local fixtures, emergencyLights = {}, {}
+local function register(folder, results, ordinary)
+	if not folder then
+		return
 	end
-	for _, casing in emergencyFolder:GetChildren() do
-		local light = casing:FindFirstChildWhichIsA("Light")
-		if light then
-			light.Enabled = active
+	local function add(light)
+		if light:IsA("Light") then
+			results[light] = if ordinary then {
+				part = light:FindFirstAncestorWhichIsA("BasePart"),
+				initiallyOn = light.Enabled, brightness = light.Brightness,
+				dipAt = os.clock() + rng:NextNumber(4, 20), restoreAt = 0,
+			} else true
 		end
+	end
+	folder.DescendantAdded:Connect(add)
+	folder.DescendantRemoving:Connect(function(light)
+		results[light] = nil
+	end)
+	for _, descendant in folder:GetDescendants() do
+		add(descendant)
 	end
 end
 
-local function gameState()
-	return _G.GameState or { Night = 1, Phase = "PREP", Active = false }
-end
+register(world.facility:FindFirstChild("Lights"), fixtures, true)
+register(world.facility:FindFirstChild("EmergencyLights"), emergencyLights, false)
 
-local escapeBlackout = false
+local DARK_RANGE = 22
+local DIM_RANGE = 34
+local nextBlackout, blackoutUntil = math.huge, 0
+local previousPhase, previousAttempt
+workspace:SetAttribute("Blackout", false)
 
--- ESCAPE finale: sustained blackout while the phase lasts
-task.spawn(function()
-	while true do
-		task.wait(0.25)
-		local inEscape = gameState().Phase == "ESCAPE"
-		if inEscape and not escapeBlackout then
-			escapeBlackout = true
-			setBlackout(true)
-		elseif not inEscape and escapeBlackout then
-			escapeBlackout = false
-			setBlackout(false)
-		end
+while true do
+	local now = os.clock()
+	local state = RoundState.Get()
+	local difficulty = Rules.Difficulty(state.night)
+	if state.phase ~= previousPhase or state.id ~= previousAttempt then
+		previousPhase, previousAttempt = state.phase, state.id
+		blackoutUntil = 0
+		nextBlackout = if state.phase == "TASKS" and difficulty >= 2 then now + rng:NextNumber(38, 68) - difficulty * 3 else math.huge
 	end
-end)
+	if now >= nextBlackout then
+		blackoutUntil = now + 5 + difficulty * 2
+		nextBlackout = blackoutUntil + rng:NextNumber(36, 68) - difficulty * 3
+	end
+	local blackedOut = state.phase == "ESCAPE" or now < blackoutUntil
+	if workspace:GetAttribute("Blackout") ~= blackedOut then
+		workspace:SetAttribute("Blackout", blackedOut)
+	end
 
--- random blackouts from night 2 on
--- (scaling caps at 6, so OVERTIME nights are a touch harsher than night 5
--- but blackouts never become back-to-back)
-task.spawn(function()
-	while true do
-		local night = math.min(gameState().Night or 1, 6)
-		task.wait(math.random(45, 80) - night * 4)
-		local state = gameState()
-		if state.Active and (state.Night or 1) >= 2 and not escapeBlackout then
-			setBlackout(true)
-			task.wait(5 + math.min(state.Night or 1, 6) * 2)
-			if not escapeBlackout then
-				setBlackout(false)
+	local active = RoundState.IsActive()
+	for light, fixture in fixtures do
+		local distance = if active and fixture.part then (fixture.part.Position - world.root.Position).Magnitude else math.huge
+		local enabled = fixture.initiallyOn and not blackedOut and distance >= DARK_RANGE
+		if light.Enabled ~= enabled then
+			light.Enabled = enabled
+		end
+		if world.prototype and fixture.part then
+			local material = if enabled then Enum.Material.Neon else Enum.Material.SmoothPlastic
+			if fixture.part.Material ~= material then
+				fixture.part.Material = material
 			end
 		end
+
+		local flicker = 1
+		if CollectionService:HasTag(light, "FlickerLight") and active and not blackedOut then
+			-- An occasional dim pulse avoids strobing and cannot relight a blackout.
+			if now >= fixture.dipAt then
+				fixture.dipAt = now + rng:NextNumber(10, 26)
+				fixture.restoreAt = now + 0.65
+			end
+			flicker = if now < fixture.restoreAt then 0.42 else 1
+		end
+		-- Dimming sweeps ahead of the darkness as the SENTINEL approaches.
+		local shadow = math.clamp((distance - DARK_RANGE) / (DIM_RANGE - DARK_RANGE), 0, 1)
+		local warning = 0.3 + math.round(shadow * 7) * 0.1
+		local brightness = fixture.brightness * math.min(warning, flicker)
+		if math.abs(light.Brightness - brightness) > 0.001 then
+			light.Brightness = brightness
+		end
 	end
-end)
+	for light in emergencyLights do
+		if light.Enabled ~= blackedOut then
+			light.Enabled = blackedOut
+		end
+	end
+	task.wait(0.23)
+end

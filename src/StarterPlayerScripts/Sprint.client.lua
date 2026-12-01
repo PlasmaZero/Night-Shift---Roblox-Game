@@ -7,9 +7,11 @@
 ]]
 
 local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SprintRequest = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SprintRequest")
+local player = Players.LocalPlayer
 
 local function onSprintAction(_, inputState)
 	if inputState == Enum.UserInputState.Begin then
@@ -20,6 +22,16 @@ local function onSprintAction(_, inputState)
 	return Enum.ContextActionResult.Pass -- don't swallow movement input
 end
 
-ContextActionService:BindAction("NightShiftSprint", onSprintAction, true, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift)
-ContextActionService:SetTitle("NightShiftSprint", "RUN")
-ContextActionService:SetPosition("NightShiftSprint", UDim2.new(1, -170, 1, -140))
+local function updateControl()
+	if player:GetAttribute("RoundRole") == "Crew" then
+		ContextActionService:BindAction("NightShiftSprint", onSprintAction, true,
+			Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.ButtonL3)
+		ContextActionService:SetTitle("NightShiftSprint", "RUN")
+		ContextActionService:SetPosition("NightShiftSprint", UDim2.new(1, -165, 1, -132))
+	else
+		ContextActionService:UnbindAction("NightShiftSprint")
+	end
+end
+
+player:GetAttributeChangedSignal("RoundRole"):Connect(updateControl)
+updateControl()

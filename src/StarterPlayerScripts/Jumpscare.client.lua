@@ -8,9 +8,11 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
+local GuiService = game:GetService("GuiService")
 local JumpscareEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Jumpscare")
 
 local SOUND_ID = 0 -- optional: rbx asset id of a scream/sting
+local activeGui
 
 -- the SENTINEL's full-width visor, drawn as a glowing bar
 local function makeVisor(parent)
@@ -34,10 +36,16 @@ local function makeVisor(parent)
 end
 
 JumpscareEvent.OnClientEvent:Connect(function()
+	if activeGui then
+		activeGui:Destroy()
+	end
+	local reduced = GuiService.ReducedMotionEnabled
 	local gui = Instance.new("ScreenGui")
+	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 100
 	gui.Parent = Players.LocalPlayer.PlayerGui
+	activeGui = gui
 
 	local black = Instance.new("Frame")
 	black.Size = UDim2.fromScale(1, 1)
@@ -49,7 +57,7 @@ JumpscareEvent.OnClientEvent:Connect(function()
 	local redPulse = Instance.new("Frame")
 	redPulse.Size = UDim2.fromScale(1, 1)
 	redPulse.BackgroundColor3 = Color3.fromRGB(120, 0, 0)
-	redPulse.BackgroundTransparency = 1
+	redPulse.BackgroundTransparency = if reduced then 0.85 else 0.65
 	redPulse.BorderSizePixel = 0
 	redPulse.ZIndex = 101
 	redPulse.Parent = gui
@@ -69,13 +77,19 @@ JumpscareEvent.OnClientEvent:Connect(function()
 		sound:Play()
 	end
 
-	-- lunge: the visor bar powers on and stretches across your vision
-	for i = 1, 14 do
-		local t = i / 14
-		visor.Size = UDim2.fromScale(0.02 + t * 0.58, 0.004 + t * 0.06)
-		face.Position = UDim2.fromScale(math.random(-35, 35) / 1000, math.random(-35, 35) / 1000)
-		redPulse.BackgroundTransparency = 0.55 + 0.35 * math.sin(i * 1.7)
-		task.wait(0.035)
+	if reduced then
+		visor.Size = UDim2.fromScale(0.6, 0.064)
+	else
+		for i = 1, 10 do
+			if activeGui ~= gui then
+				return
+			end
+			local t = i / 10
+			visor.Size = UDim2.fromScale(0.02 + t * 0.58, 0.004 + t * 0.06)
+			face.Position = UDim2.fromScale(math.random(-14, 14) / 1000, math.random(-14, 14) / 1000)
+			task.wait(0.035)
+		end
+		face.Position = UDim2.fromScale(0, 0)
 	end
 
 	local text = Instance.new("TextLabel")
@@ -89,17 +103,21 @@ JumpscareEvent.OnClientEvent:Connect(function()
 	text.ZIndex = 103
 	text.Parent = gui
 
-	for _ = 1, 10 do -- keep trembling while it sinks in
-		face.Position = UDim2.fromScale(math.random(-15, 15) / 1000, math.random(-15, 15) / 1000)
-		task.wait(0.06)
-	end
-	task.wait(0.6)
-	for i = 1, 10 do -- fade to black, then out
+	task.wait(0.75)
+	local initialWash = redPulse.BackgroundTransparency
+	for i = 1, 10 do
+		if activeGui ~= gui then
+			return
+		end
 		local fade = i / 10
 		visor.BackgroundTransparency = fade
 		text.TextTransparency = fade
-		redPulse.BackgroundTransparency = 0.55 + 0.45 * fade
+		redPulse.BackgroundTransparency = initialWash + (1 - initialWash) * fade
+		black.BackgroundTransparency = fade
 		task.wait(0.05)
+	end
+	if activeGui == gui then
+		activeGui = nil
 	end
 	gui:Destroy()
 end)

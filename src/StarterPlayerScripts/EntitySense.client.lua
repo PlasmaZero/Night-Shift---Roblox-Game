@@ -20,12 +20,12 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GuiService = game:GetService("GuiService")
 
 local AlertRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("EntityAlert")
 
 local HEARTBEAT_SOUND_ID = 0 -- optional: rbx asset id of a looped heartbeat
 local SENSE_RANGE = 70 -- studs at which the dread starts
-local BASE_FOV = 70
 
 local player = Players.LocalPlayer
 
@@ -106,48 +106,48 @@ if HEARTBEAT_SOUND_ID ~= 0 then
 end
 
 -- grab the entity whenever it exists (it persists across nights)
-local entityModel = nil
-local entityRoot = nil
-task.spawn(function()
-	while true do
-		local entity = workspace:WaitForChild("Entity")
-		entityModel = entity
-		entityRoot = entity:WaitForChild("HumanoidRootPart")
-		entity.AncestryChanged:Wait() -- rebuilt? loop and re-grab
-		entityModel = nil
-		entityRoot = nil
-	end
-end)
+local entityModel, entityRoot
+local refreshAt = 0
 
 local alertFlash = 0
 AlertRemote.OnClientEvent:Connect(function()
-	alertFlash = 1
+	alertFlash = 1.45
 	alertSound:Play()
 end)
 
 local t = 0
-local dropoutFrames = 0
+local dropoutUntil, nextDropout = 0, 0
+local trackedCamera, baseFov, appliedOffset
 RunService.RenderStepped:Connect(function(dt)
+	local now = os.clock()
+	if now >= refreshAt then
+		entityModel = workspace:FindFirstChild("Entity")
+		entityRoot = entityModel and entityModel:FindFirstChild("HumanoidRootPart")
+		refreshAt = now + 0.2
+	end
 	local char = player.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local reduced = GuiService.ReducedMotionEnabled
+	local state = entityModel and entityModel:GetAttribute("State")
+	local inPlay = player:GetAttribute("RoundRole") == "Crew" and state and state ~= "idle"
 
 	local closeness = 0
-	if entityRoot and hrp then
+	if inPlay and entityRoot and entityRoot.Parent and hrp then
 		local dist = (entityRoot.Position - hrp.Position).Magnitude
 		closeness = math.clamp(1 - dist / SENSE_RANGE, 0, 1)
 	end
 
-	local state = entityModel and entityModel:GetAttribute("State")
 	local hunting = state == "hunt" and closeness > 0
 
 	-- heartbeat rate ramps from a slow throb to hammering; a hunt hammers harder
-	local rate = 0.9 + closeness * 2.4 + (hunting and 1.3 or 0)
+	local rate = 0.75 + closeness * 1.35 + (if hunting then 0.65 else 0)
 	t += dt * rate * math.pi * 2
-	local pulse = (math.sin(t) * 0.5 + 0.5) * closeness
+	local pulse = if reduced then 0 else (math.sin(t) * 0.5 + 0.5) * closeness
 
-	alertFlash = math.max(0, alertFlash - dt / 1.1)
+	alertFlash = if inPlay then math.max(0, alertFlash - dt) else 0
+	local alertAlpha = math.min(alertFlash, 1)
 
-	local vignetteAlpha = math.min(1, closeness * 0.45 + pulse * 0.3 + alertFlash * 0.35)
+	local vignetteAlpha = math.min(0.8, closeness * 0.35 + pulse * 0.19 + alertAlpha * (if reduced then 0.14 else 0.25))
 	local edgeColor = hunting and Color3.fromRGB(70, 0, 0) or Color3.new(0, 0, 0)
 	for _, frame in edges do
 		frame.BackgroundTransparency = 1 - vignetteAlpha
@@ -155,28 +155,39 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	-- suit HUD dropouts: random static blinks when it's nearly on top of you
-	if dropoutFrames > 0 then
-		dropoutFrames -= 1
-		static.BackgroundTransparency = 0.35
-	else
-		static.BackgroundTransparency = 1
-		if closeness > 0.65 and math.random() < (closeness - 0.65) * dt * 14 then
-			dropoutFrames = math.random(1, 3)
-		end
+	if not reduced and closeness > 0.72 and now >= nextDropout and math.random() < dt * 0.55 then
+		dropoutUntil = now + 0.12
+		nextDropout = now + 2.5
 	end
+	static.BackgroundTransparency = if not reduced and closeness > 0.72 and now < dropoutUntil then 0.68 else 1
 
-	lockLabel.TextTransparency = 1 - alertFlash
-	lockLabel.TextStrokeTransparency = 1 - alertFlash * 0.4
+	lockLabel.TextTransparency = 1 - alertAlpha
+	lockLabel.TextStrokeTransparency = 1 - alertAlpha * 0.4
 
 	cc.Saturation = -closeness * 0.4
 	cc.Contrast = closeness * 0.12
 	local tint = hunting and Color3.fromRGB(255, 170, 170) or Color3.fromRGB(255, 200, 200)
-	cc.TintColor = Color3.new(1, 1, 1):Lerp(tint, closeness * 0.5 + pulse * 0.2 + alertFlash * 0.3)
+	cc.TintColor = Color3.new(1, 1, 1):Lerp(tint, closeness * 0.4 + pulse * 0.15 + alertAlpha * 0.22)
 
 	-- the walls lean in: FOV compresses with proximity, punches on target lock
 	local camera = workspace.CurrentCamera
 	if camera then
-		camera.FieldOfView = BASE_FOV - closeness * 8 - alertFlash * 6
+		if trackedCamera ~= camera then
+			if trackedCamera and appliedOffset then
+				trackedCamera.FieldOfView = baseFov
+			end
+			trackedCamera, baseFov, appliedOffset = camera, camera.FieldOfView, nil
+		end
+		local offset = if reduced then 0 else closeness * 5 + alertAlpha * 3
+		if offset > 0 then
+			if not appliedOffset then
+				baseFov = camera.FieldOfView
+			end
+			camera.FieldOfView = math.max(1, baseFov - offset)
+			appliedOffset = offset
+		elseif appliedOffset then
+			camera.FieldOfView, appliedOffset = baseFov, nil
+		end
 	end
 
 	if heartbeat then

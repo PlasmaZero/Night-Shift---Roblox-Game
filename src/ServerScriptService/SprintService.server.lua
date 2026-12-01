@@ -1,104 +1,93 @@
---[[
-	SprintService (Script -> ServerScriptService)
-	Server-authoritative sprint + stamina. The client only *requests* sprinting
-	(ReplicatedStorage/Remotes/SprintRequest); the server owns WalkSpeed and the
-	stamina value, so speed exploits don't work through this path.
-
-	SPEED TUNING (the core chase balance — see EntityAI.server.lua):
-	  Walk   16          (Roblox default)
-	  Sprint 24          (exactly +50%)
-	  Entity 19..23      (always faster than a walking player,
-	                      always slower than a sprinting one)
-	So: walking players get caught, sprinting players escape — until the
-	stamina bar runs dry.
-
-	Stamina is replicated to the owning client via the "Stamina" / "Exhausted"
-	attributes on the Player (HUD.client.lua renders the bar from them).
-]]
-
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Interaction = require(script.Parent.Interaction)
+local Rules = require(ReplicatedStorage:WaitForChild("GameRules"))
 local SprintRequest = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SprintRequest")
 
-local WALK_SPEED = 16
-local SPRINT_SPEED = 24 -- +50% of walk speed
-local STAMINA_MAX = 100
-local DRAIN_PER_SEC = 20 -- full bar = ~5s of sprinting
-local REGEN_PER_SEC = 14 -- ~7s to refill (after the delay)
-local REGEN_DELAY = 1.2 -- seconds after sprinting before regen starts
-local EXHAUST_RECOVERY = 25 -- hit 0 and you must recover to 25 before sprinting again
+local runners = {}
+local DRAIN_PER_SECOND = 20
+local RECHARGE_PER_SECOND = 14
+local RECOVERY_DELAY = 1.2
+local WINDED_THRESHOLD = 25
 
-local state = {} -- [player] = { stamina, wants, exhausted, lastDrain }
-
-local function initPlayer(player)
-	state[player] = { stamina = STAMINA_MAX, wants = false, exhausted = false, lastDrain = 0 }
-	player:SetAttribute("Stamina", STAMINA_MAX)
-	player:SetAttribute("Exhausted", false)
-	player.CharacterAdded:Connect(function(char)
-		local humanoid = char:WaitForChild("Humanoid")
-		humanoid.WalkSpeed = WALK_SPEED
-		local s = state[player]
-		if s then
-			s.stamina = STAMINA_MAX
-			s.exhausted = false
-		end
-	end)
+local function stateFor(player, character)
+	local state = runners[player]
+	if not state or state.character ~= character then
+		state = { character = character, stamina = 100, lastDrain = -math.huge, lastRequest = -math.huge, wants = false, winded = false }
+		runners[player] = state
+		player:SetAttribute("Stamina", 100)
+		player:SetAttribute("Exhausted", false)
+	end
+	return state
 end
-
-Players.PlayerAdded:Connect(initPlayer)
-for _, player in Players:GetPlayers() do
-	initPlayer(player)
-end
-Players.PlayerRemoving:Connect(function(player)
-	state[player] = nil
-end)
 
 SprintRequest.OnServerEvent:Connect(function(player, wants)
-	local s = state[player]
-	if s and type(wants) == "boolean" then
-		s.wants = wants
+	if type(wants) ~= "boolean" then
+		return
 	end
+	local character = Interaction.LivingCharacter(player)
+	if not character then
+		return
+	end
+	local state = stateFor(player, character)
+	if wants == state.wants then
+		return
+	end
+	if wants then
+		local now = os.clock()
+		if now - state.lastRequest < 0.12 then
+			return
+		end
+		state.lastRequest = now
+	end
+	state.wants = wants
 end)
 
-RunService.Heartbeat:Connect(function(dt)
+Players.PlayerRemoving:Connect(function(player)
+	runners[player] = nil
+end)
+
+local lastTick = os.clock()
+while true do
 	local now = os.clock()
-	for player, s in state do
-		local char = player.Character
-		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-		if not humanoid or humanoid.Health <= 0 then
+	local dt = now - lastTick
+	lastTick = now
+	for _, player in Players:GetPlayers() do
+		local character, root, humanoid = Interaction.LivingCharacter(player)
+		if not character then
 			continue
 		end
-
-		local moving = humanoid.MoveDirection.Magnitude > 0.05
-		local hidden = char:GetAttribute("Hidden") == true
-		local sprinting = s.wants and moving and not hidden and not s.exhausted and s.stamina > 0
-
-		if sprinting then
-			humanoid.WalkSpeed = SPRINT_SPEED
-			s.stamina = math.max(0, s.stamina - DRAIN_PER_SEC * dt)
-			s.lastDrain = now
-			if s.stamina <= 0 then
-				s.exhausted = true
-			end
-		else
-			humanoid.WalkSpeed = WALK_SPEED
-			if now - s.lastDrain >= REGEN_DELAY then
-				s.stamina = math.min(STAMINA_MAX, s.stamina + REGEN_PER_SEC * dt)
-			end
-			if s.exhausted and s.stamina >= EXHAUST_RECOVERY then
-				s.exhausted = false
+		local state = stateFor(player, character)
+		local canSprint = state.wants and not character:GetAttribute("Hidden") and not state.winded
+		local velocity = root.AssemblyLinearVelocity
+		local moving = Vector3.new(velocity.X, 0, velocity.Z).Magnitude > 2.5
+		if canSprint and moving then
+			state.stamina = math.max(0, state.stamina - DRAIN_PER_SECOND * dt)
+			state.lastDrain = now
+			state.winded = state.stamina == 0
+		elseif now - state.lastDrain >= RECOVERY_DELAY then
+			state.stamina = math.min(100, state.stamina + RECHARGE_PER_SECOND * dt)
+			if state.stamina >= WINDED_THRESHOLD then
+				state.winded = false
 			end
 		end
 
-		-- replicate to the HUD only when the visible value actually changes
-		local shown = math.floor(s.stamina + 0.5)
-		if player:GetAttribute("Stamina") ~= shown then
-			player:SetAttribute("Stamina", shown)
+		local speed = if canSprint and not state.winded then Rules.SprintSpeed else Rules.WalkSpeed
+		if humanoid.WalkSpeed ~= speed then
+			humanoid.WalkSpeed = speed
 		end
-		if player:GetAttribute("Exhausted") ~= s.exhausted then
-			player:SetAttribute("Exhausted", s.exhausted)
+		local sprinting = speed == Rules.SprintSpeed and moving
+		if (character:GetAttribute("Sprinting") == true) ~= sprinting then
+			character:SetAttribute("Sprinting", sprinting)
+		end
+		local visibleStamina = math.round(state.stamina)
+		if player:GetAttribute("Stamina") ~= visibleStamina then
+			player:SetAttribute("Stamina", visibleStamina)
+		end
+		if player:GetAttribute("Exhausted") ~= state.winded then
+			player:SetAttribute("Exhausted", state.winded)
 		end
 	end
-end)
+	task.wait(0.1)
+end
