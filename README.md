@@ -2,10 +2,14 @@
 
 You’re the night crew at HELIOS-7, a research facility where the SENTINEL only moves when nobody is watching. Restore the terminals, keep your crew alive, and get back to the elevator before its doors close.
 
+For an existing Studio place, download [NightShift_CrewGuidance.rbxmx](builds/NightShift_CrewGuidance.rbxmx) and insert it into **ReplicatedStorage** in edit mode. A project connected to this revision through Rojo already includes the scripts.
+
 ## How a shift plays
 
 - **Prep.** You have eight seconds to find the checkpoint, the route to the elevator, and the first hallway. Every player starts the night with a fresh flashlight battery, stamina bar, and one decoy.
 - **Calibration.** Find the red terminals and lock the sweeping needle in the marked zone. A miss costs one stage and draws the SENTINEL. Leave the terminal to run or hide and a teammate can finish the remaining stages. Solo players start with three terminals and cap at five. Larger crews get more.
+- **Work orders.** The HUD lists rooms with open repairs. When every remaining panel has a technician, it shows where the crew is working. A custom terminal can name its room with the string attribute `TaskRoom`.
+- **Hiding and extraction.** Occupied pods offer the exit action to their occupant. During extraction, the elevator shows a steady **LIFT OPEN** sign when its door is in view and within 38 studs.
 - **Emergency bypass.** From Night 2, a terminal with two or more stages left offers one bypass per attempt. It sounds the alarm immediately. Land one faster, narrower check to finish the terminal. If you miss, you lose a stage and can resume standard calibration.
 - **The SENTINEL.** Keep it in view with an unobstructed sightline to freeze it. It hears sprinting through walls and remembers where it last saw you. Listen for servo clicks and watch for ceiling lights dimming as it approaches. Walk when you can. Save sprint for a chase.
 - **Decoys.** Aim at a clear floor or corridor at least six studs away and deploy a decoy. Its signal can draw the SENTINEL away from your route or a teammate. If the machine already sees a target or is following a terminal fault alarm, that takes priority. An obstructed throw keeps your charge.

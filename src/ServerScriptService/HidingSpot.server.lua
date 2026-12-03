@@ -25,6 +25,7 @@ local function release(entry, exit)
 		connection:Disconnect()
 	end
 	entry.prompt.ActionText = "Hide"
+	entry.part:SetAttribute("OccupantUserId", nil)
 	entry.part:SetAttribute("Occupied", false)
 
 	local character, root = occupant.character, occupant.root
@@ -52,6 +53,7 @@ local function setup(part)
 
 	local entry = { part = part, prompt = prompt }
 	lockers[part] = entry
+	part:SetAttribute("OccupantUserId", nil)
 	part:SetAttribute("Occupied", false)
 	prompt.Triggered:Connect(function(player)
 		local character, root, humanoid = Interaction.LivingCharacter(player)
@@ -83,6 +85,7 @@ local function setup(part)
 		}
 		entry.occupant = occupant
 		occupiedBy[player] = entry
+		part:SetAttribute("OccupantUserId", player.UserId)
 		part:SetAttribute("Occupied", true)
 		character:SetAttribute("Hidden", true)
 		root.CFrame = part.CFrame
